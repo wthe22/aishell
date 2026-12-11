@@ -1,0 +1,31 @@
+#!/usr/bin/env balm
+# Where did the disk space go? Biggest files, and totals per file extension.
+#
+#   balm examples/disk-usage.balm [dir] [--top 10] [--hidden]
+
+let opts = parse_args({top: 10, hidden: false})
+let dir = opts._.get(0) ?? "."
+assert(is_dir(dir), "not a directory: {dir}")
+
+let files = walk(dir, {hidden: opts.hidden}).map(f => {path: relpath(f, dir), size: stat(f).size})
+if files.is_empty() {
+    print("{dir} has no files.")
+    exit(0)
+}
+let total = sum(files.map(f => f.size))
+
+print(style("Largest files", "bold"))
+let largest = files.sort(f => -f.size).take(opts.top)
+print(table(largest.map(f => {size: human_size(f.size), share: "{f.size / total:.1%}", path: f.path})))
+
+print()
+print(style("By extension", "bold"))
+let by_ext = files.group_by(f => if ext(f.path) == "" { "(none)" } else { "." + ext(f.path) })
+let rows = items(by_ext)
+    .map(([kind, group]) => {kind: kind, files: len(group), bytes: sum(group.map(f => f.size))})
+    .sort(r => -r.bytes)
+    .take(opts.top)
+print(table(rows.map(r => {...r, bytes: human_size(r.bytes)})))
+
+print()
+print("{len(files)} files, {human_size(total)} in {abspath(dir)}")

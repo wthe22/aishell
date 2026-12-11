@@ -1,0 +1,21 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "balm",
+      "camelcase": "Balm",
+      "scope": "source.balm",
+      "path": ".",
+      "file-types": [
+        "balm"
+      ],
+      "highlights": "queries/highlights.scm",
+      "injection-regex": "^balm$",
+      "first-line-regex": "^#!.*\\bbalm\\b"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "description": "Balm grammar for tree-sitter"
+  }
+}

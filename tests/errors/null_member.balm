@@ -1,0 +1,4 @@
+# expect: null
+# expect: ?.
+let cfg = null
+print(cfg.port)

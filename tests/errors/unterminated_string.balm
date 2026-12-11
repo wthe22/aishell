@@ -1,0 +1,3 @@
+# expect: unterminated string
+# exit: 2
+print("oops)

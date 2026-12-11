@@ -1,0 +1,4 @@
+# expect: condition must be a bool, got list
+# expect: len(
+let xs = []
+while xs { xs.pop() }

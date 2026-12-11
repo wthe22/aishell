@@ -1,0 +1,13 @@
+/target
+*.pdb
+
+# Never commit a compiled binary: Rust embeds the build machine's paths (user name included) in it.
+/tmp/
+*.exe
+*.wasm
+
+# Written by editors/zed/setup.balm for one machine (extension.toml holds a local path),
+# and Zed's build output.
+/editors/zed/extension.toml
+/editors/zed/grammar-repo/
+/editors/zed/grammars/

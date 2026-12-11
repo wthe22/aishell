@@ -1,0 +1,3 @@
+# expect: cannot convert "abc" to an int
+# expect: int(text, 0)
+let n = int("abc")

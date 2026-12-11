@@ -1,0 +1,7 @@
+# Copy stdin to stdout, optionally transformed: cat.balm [upper|count]
+let text = read_stdin()
+match args.get(0) {
+    "upper" => printn(text.upper())
+    "count" => print(len(text.lines()))
+    _ => printn(text)
+}

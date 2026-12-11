@@ -1,0 +1,4 @@
+# expect: unexpected character
+# expect: this is inside a `{...}` interpolation
+# exit: 2
+let code = "fn main() {\n    run()\n}\n"

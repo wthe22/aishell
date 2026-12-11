@@ -1,0 +1,41 @@
+#!/usr/bin/env balm
+# A two-minute tour of Balm. Run it:  balm examples/hello.balm [your-name]
+
+# Values and strings: {expr} interpolates; {expr:spec} formats.
+let name = args.get(0) ?? env.USER ?? env.USERNAME ?? "world"
+print("Hello, {name}! It is {date("%A, %H:%M")}.")
+print("pi is about {3.14159:.2f}, and a million is {1000000:,}.")
+
+# Lists and records are real data, with methods that chain.
+let langs = [
+    {name: "bash", year: 1989, typed: false},
+    {name: "python", year: 1991, typed: false},
+    {name: "rust", year: 2015, typed: true},
+    {name: "balm", year: 2026, typed: false},
+]
+let recent = langs.filter(l => l.year > 1990).map(l => l.name)
+print("After 1990: {recent.join(", ")}")
+print(table(langs.sort(l => -l.year)))
+
+# Commands start with `$`. Arguments are never split or re-interpreted:
+# a value with spaces is still exactly one argument.
+let tricky = "two words & a * star"
+$ {exe_path()} -c 'print("the command received:", args)' {tricky}
+
+# $( ) captures output as a string; a failing command stops the script unless you ask with $?( ).
+let version = $({exe_path()} --version)
+print("captured: {version}")
+let result = $?({exe_path()} -c 'exit(3)')
+print("asked politely: ok={result.ok} code={result.code}")
+
+# Errors are values you can catch, with useful messages.
+let parsed = try { int("forty-two") } catch e { print("caught: {e.msg}"); 42 }
+
+# Files without ceremony.
+let tmp = tempdir()
+defer rm(tmp)                     # runs when the script ends, even after an error
+write("{tmp}/notes/todo.txt", "learn balm\nwrite a script\n")
+for i, line in read_lines("{tmp}/notes/todo.txt") {
+    print("  {i + 1}. {line}")
+}
+print("That's the tour. Next: `balm cheatsheet`, or docs/tutorial.md.")

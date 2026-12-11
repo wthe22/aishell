@@ -1,0 +1,176 @@
+========================================
+a line starting with .name or an operator continues
+========================================
+
+let total = [1, 2, 3]
+    .map(n => n * 10)   # comment
+    # a comment line in between
+    .filter(n => n > 10)
+let s = 1
+    + 2
+let ok = a
+    && b
+    ?? c
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (call_expression
+      (member_expression
+        (call_expression
+          (member_expression
+            (list
+              (number)
+              (number)
+              (number))
+            (identifier))
+          (arguments
+            (lambda
+              (identifier)
+              (binary_expression
+                (identifier)
+                (number)))))
+        (comment)
+        (comment)
+        (identifier))
+      (arguments
+        (lambda
+          (identifier)
+          (binary_expression
+            (identifier)
+            (number))))))
+  (let_statement
+    (identifier)
+    (binary_expression
+      (number)
+      (number)))
+  (let_statement
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (identifier))
+      (identifier))))
+
+========================================
+a line starting with - ! ( [ is a new statement
+========================================
+
+let x = y
+-1
+!done
+[a, b].each(print)
+(z)
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (identifier))
+  (unary_expression
+    (number))
+  (unary_expression
+    (identifier))
+  (call_expression
+    (member_expression
+      (list
+        (identifier)
+        (identifier))
+      (identifier))
+    (arguments
+      (identifier)))
+  (parenthesized_expression
+    (identifier)))
+
+========================================
+else, catch and finally may start the next line
+========================================
+
+if a { 1 }
+else { 2 }
+try { f() }
+catch e { g() }
+finally { h() }
+
+----------------------------------------
+
+(source_file
+  (if_expression
+    (identifier)
+    (block
+      (number))
+    (block
+      (number)))
+  (try_expression
+    (block
+      (call_expression
+        (identifier)
+        (arguments)))
+    (catch_clause
+      (identifier)
+      (block
+        (call_expression
+          (identifier)
+          (arguments))))
+    (finally_clause
+      (block
+        (call_expression
+          (identifier)
+          (arguments))))))
+
+========================================
+line breaks inside parentheses and brackets are spaces
+========================================
+
+let xs = [
+    1,
+    2,
+]
+call(
+    a,
+    b
+)
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (list
+      (number)
+      (number)))
+  (call_expression
+    (identifier)
+    (arguments
+      (identifier)
+      (identifier))))
+
+========================================
+blank lines, comments and semicolons
+========================================
+
+# leading comment
+
+let a = 1; let b = 2
+
+
+print(a)   # trailing
+
+----------------------------------------
+
+(source_file
+  (comment)
+  (let_statement
+    (identifier)
+    (number))
+  (let_statement
+    (identifier)
+    (number))
+  (call_expression
+    (identifier)
+    (arguments
+      (identifier)))
+  (comment))

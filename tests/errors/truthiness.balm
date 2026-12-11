@@ -1,0 +1,4 @@
+# expect: condition must be a bool, got str
+# expect: != ""
+let name = "x"
+if name { print("set") }

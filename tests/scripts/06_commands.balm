@@ -1,0 +1,235 @@
+# Running external commands. Balm itself is the external program, so this runs anywhere.
+
+let balm = exe_path()
+let helpers = join_path(script_dir(), "..", "helpers")
+let argv = "{helpers}/argv.balm"
+let cat = "{helpers}/cat.balm"
+let emit = "{helpers}/emit.balm"
+let envp = "{helpers}/env.balm"
+fn sent(text) { from_json(text) }
+
+let tmp = tempdir("balm-cmd-")
+defer rm(tmp)
+
+# --- arguments arrive exactly as written: no word splitting, ever
+assert_eq(sent($({balm} {argv} one two)), ["one", "two"])
+let spaced = "two words"
+assert_eq(sent($({balm} {argv} {spaced})), ["two words"])
+assert_eq(sent($({balm} {argv} "{spaced}" 'single $HOME {x}')), ["two words", 'single $HOME {x}'])
+let empty = ""
+assert_eq(sent($({balm} {argv} {empty} end)), ["", "end"])
+assert_eq(sent($({balm} {argv} "" '' end)), ["", "", "end"])
+let star = "*"
+assert_eq(sent($({balm} {argv} {star} "*" '*')), ["*", "*", "*"])
+assert_eq(sent($({balm} {argv} --opt={spaced} pre{1 + 1}post)), ["--opt=two words", "pre2post"])
+assert_eq(sent($({balm} {argv} {42} {1.5} {true})), ["42", "1.5", "true"])
+assert_eq(sent($({balm} {argv} a\b C:\dir\file.txt)), ['a\b', 'C:\dir\file.txt'])
+assert_eq(sent($({balm} {argv} "tab\there" "q\"uote")), ["tab\there", "q\"uote"])
+assert_eq(sent($({balm} {argv} "it's" a#b x'y z'w)), ["it's", "a#b", "xy zw"]) # a comment
+$ {balm} {argv} one > {null}  # a comment after a command line
+assert_eq(sent($({balm} {argv} a=b -x --long=v)), ["a=b", "-x", "--long=v"])
+
+# a list splices into separate arguments; an empty list adds none
+let files = ["a b.txt", "c.txt"]
+assert_eq(sent($({balm} {argv} -v {files} end)), ["-v", "a b.txt", "c.txt", "end"])
+let none = []
+assert_eq(sent($({balm} {argv} {none} end)), ["end"])
+let flags = if true { ["--verbose"] } else { [] }
+assert_eq(sent($({balm} {argv} {flags} {files.map(upper)})), ["--verbose", "A B.TXT", "C.TXT"])
+
+# null or a record as an argument is a mistake, caught before anything runs
+let null_arg = try { $ {balm} {argv} {null} } catch e { e }
+assert_eq(null_arg.kind, "type")
+let rec_arg = try { $ {balm} {argv} { {a: 1} } } catch e { e.kind }
+assert_eq(rec_arg, "type")
+let list_inside = try { $ {balm} {argv} x{files} } catch e { e.kind }
+assert_eq(list_inside, "type")
+
+# --- glob expansion in bare words
+write("{tmp}/g/a.txt", "A\n")
+write("{tmp}/g/b.txt", "B\n")
+write("{tmp}/g/c.md", "C\n")
+write("{tmp}/g/sub/d.txt", "D\n")
+cd("{tmp}/g", () => {
+    assert_eq(sent($({balm} {argv} *.txt)), ["a.txt", "b.txt"])
+    assert_eq(sent($({balm} {argv} **/*.txt)), ["a.txt", "b.txt", "sub/d.txt"])
+    assert_eq(sent($({balm} {argv} "*.txt" '*.txt')), ["*.txt", "*.txt"])
+    let no_match = try { $ {balm} {argv} *.zip } catch e { e.msg }
+    assert(no_match.contains("no files match"), no_match)
+})
+let dir = "{tmp}/g"
+assert_eq(sent($({balm} {argv} {dir}/*.md)).map(basename), ["c.md"])
+assert_eq(sent($({balm} {argv} ~)), [home()])
+assert_eq(sent($({balm} {argv} ~/x "~" a~b)), ["{home()}/x", "~", "a~b"])
+
+# --- capture
+assert_eq($({balm} {emit} hello "" 0), "hello")
+assert_eq($({balm} -c 'print("a"); print("b"); print()'), "a\nb")
+assert_eq($({balm} -c 'printn("no newline")'), "no newline")
+assert_eq(type($({balm} {emit} "" "" 0)), "str")
+let n = int($({balm} -c 'print(6 * 7)'))
+assert_eq(n, 42)
+assert_eq($({balm} -c 'print("x")').upper(), "X")
+assert_eq("got: {$({balm} {emit} inner "" 0)}", "got: inner")
+
+# --- failure is loud
+let failed = try { $ {balm} {emit} "" "" 3 } catch e { e }
+assert_eq(failed.kind, "command")
+assert_eq(failed.code, 3)
+assert(failed.msg.contains("exit code 3"), failed.msg)
+let failed_capture = try { $({balm} {emit} partial "" 4) } catch e { e }
+assert_eq(failed_capture.code, 4)
+let missing = try { $ definitely-not-a-real-program-xyz --flag } catch e { e }
+assert_eq(missing.kind, "command")
+assert_eq(missing.code, 127)
+assert(missing.msg.contains("not found"), missing.msg)
+
+# --- $? never fails: it returns {ok, code, out, err}
+let r = $?({balm} {emit} out-text err-text 5)
+assert_eq(r, {ok: false, code: 5, out: "out-text", err: "err-text"})
+let ok = $?({balm} {emit} fine "" 0)
+assert_eq(ok, {ok: true, code: 0, out: "fine", err: ""})
+let gone = $?(definitely-not-a-real-program-xyz)
+assert_eq(gone.ok, false)
+assert_eq(gone.code, 127)
+if !$?({balm} {emit} "" "" 1).ok { assert(true) } else { assert(false, "should have failed") }
+let streamed = $? {balm} {emit} "" "" 2 > {null}
+assert_eq(streamed.code, 2)
+assert_eq(streamed.ok, false)
+
+# --- pipes
+assert_eq($({balm} {emit} piped "" 0 | {balm} {cat} upper), "PIPED")
+assert_eq($({balm} -c 'for i in 0..5 { print(i) }' | {balm} {cat} count), "5")
+assert_eq($({balm} {emit} a "" 0 | {balm} {cat} | {balm} {cat} upper), "A")
+# pipefail: a failure anywhere in the pipeline fails the pipeline
+let pf = try { $({balm} {emit} x "" 6 | {balm} {cat}) } catch e { e.code }
+assert_eq(pf, 6)
+let pr = $?({balm} {emit} x "" 6 | {balm} {cat} upper)
+assert_eq([pr.ok, pr.code, pr.out], [false, 6, "X"])
+# a large amount of data flows through without deadlock
+let big = $({balm} -c 'for i in 0..20000 { print("line {i} ----------------------------------------") }' | {balm} {cat} count)
+assert_eq(big, "20000")
+
+# --- redirects
+$ {balm} {emit} to-file "" 0 > {tmp}/out.txt
+assert_eq(read("{tmp}/out.txt"), "to-file\n")
+$ {balm} {emit} more "" 0 >> {tmp}/out.txt
+assert_eq(read_lines("{tmp}/out.txt"), ["to-file", "more"])
+$ {balm} {emit} "" oops 0 2> {tmp}/err.txt
+assert_eq(read("{tmp}/err.txt").trim(), "oops")
+$ {balm} {emit} out err 0 &> {tmp}/both.txt
+assert_eq(read_lines("{tmp}/both.txt").sort(), ["err", "out"])
+$ {balm} {emit} out err 0 > {tmp}/merged.txt 2>&1
+assert_eq(read_lines("{tmp}/merged.txt").sort(), ["err", "out"])
+assert_eq($({balm} {emit} out err 0 2>&1).lines().sort(), ["err", "out"])
+assert_eq($({balm} {emit} out err 0 2> {null}), "out")
+$ {balm} {emit} discarded "" 0 > /dev/null
+$ {balm} {emit} discarded both 0 &> {null}
+let target = "{tmp}/spaced name.txt"
+$ {balm} {emit} x "" 0 > {target}
+assert_eq(read(target), "x\n")
+$ {balm} {emit} y "" 0 > "{tmp}/quoted name.txt"
+assert(is_file("{tmp}/quoted name.txt"))
+assert_eq($({balm} {cat} upper < {tmp}/out.txt), "TO-FILE\nMORE")
+let text = "from a string\nsecond line"
+assert_eq($({balm} {cat} upper <<< {text}), "FROM A STRING\nSECOND LINE")
+assert_eq($({balm} {cat} count <<< "a\nb\nc"), "3")
+assert_eq($({balm} {cat} <<< {to_json({k: [1, 2]})}).from_json(), {k: [1, 2]})
+
+# --- environment
+env.BALM_TEST_VAR = "from parent"
+assert_eq(env.BALM_TEST_VAR, "from parent")
+assert_eq($({balm} {envp} BALM_TEST_VAR), "from parent")
+assert_eq($(BALM_TEST_VAR=override BALM_OTHER="two words" {balm} {envp} BALM_TEST_VAR BALM_OTHER), "override\ntwo words")
+assert_eq(env.BALM_TEST_VAR, "from parent")
+let dyn = "dynamic value"
+assert_eq($(BALM_DYN={dyn} {balm} {envp} BALM_DYN), "dynamic value")
+env.BALM_TEST_VAR = null
+assert_eq(env.BALM_TEST_VAR, null)
+assert_eq($({balm} {envp} BALM_TEST_VAR), "<unset>")
+assert_eq(env.BALM_SURELY_UNSET ?? "default", "default")
+assert(has(env, "PATH") || has(env, "Path"))
+assert(!has(env, "BALM_SURELY_UNSET"))
+assert("PATH" in keys(env).map(upper))
+env["BALM_INDEXED"] = "by index"
+assert_eq(env["BALM_INDEXED"], "by index")
+assert_eq(env.get("BALM_INDEXED"), "by index")
+assert_eq(env.get("BALM_SURELY_UNSET", "fallback"), "fallback")
+env.BALM_NUM = 5
+assert_eq(env.BALM_NUM, "5")
+let not_str = try { env.BALM_LIST = ["a"] } catch e { e.kind }
+assert_eq(not_str, "type")
+
+# --- line continuation and separators
+let cont = $({balm} {argv} one \
+    two \
+    three)
+assert_eq(sent(cont), ["one", "two", "three"])
+$ {balm} {emit} "" "" 0; let after = "ran"
+assert_eq(after, "ran")
+if true { $ {balm} {emit} "" "" 0 }
+let lam = () => $({balm} {emit} lambda "" 0)
+assert_eq(lam(), "lambda")
+assert_eq(["x", "y"].map(a => $({balm} {emit} {a} "" 0)), ["x", "y"])
+
+# --- cwd
+cd("{tmp}/g", () => {
+    assert_eq($({balm} -c 'print(basename(cwd()))'), "g")
+})
+
+# --- run(): the function form, with options
+let r1 = run([balm, emit, "o", "e", "0"])
+assert_eq(r1, {ok: true, code: 0, out: "o", err: "e"})
+assert_eq(run([balm, emit, "", "", "9"]).code, 9)
+assert_eq(run([balm, "-c", "print(basename(cwd()))"], {cwd: "{tmp}/g"}).out, "g")
+assert_eq(run([balm, envp, "BALM_RUN_VAR"], {env: {BALM_RUN_VAR: "set by run"}}).out, "set by run")
+assert_eq(run([balm, cat, "upper"], {stdin: "typed in"}).out, "TYPED IN")
+let checked = try { run([balm, emit, "", "", "2"], {check: true}) } catch e { e.code }
+assert_eq(checked, 2)
+assert_eq(run(["definitely-not-a-real-program-xyz"]).code, 127)
+let slow = try { run([balm, emit, "", "", "0", "30"], {timeout: 0.5}) } catch e { e }
+assert_eq(slow.kind, "timeout")
+let bad_opt = try { run([balm], {cdw: "x"}) } catch e { e.msg }
+assert(bad_opt.contains("cdw"), bad_opt)
+
+# --- timeout(): kills the command it is waiting for
+let t0 = clock()
+let timed = try { timeout(0.5, () => { $ {balm} {emit} "" "" 0 30 }) } catch e { e.kind }
+assert_eq(timed, "timeout")
+assert(clock() - t0 < 10, "timeout took {clock() - t0}s")
+assert_eq(timeout(30, () => $({balm} {emit} quick "" 0)), "quick")
+let loop_timeout = try { timeout(0.2, () => { while true { } }) } catch e { e.kind }
+assert_eq(loop_timeout, "timeout")
+
+# --- background processes
+let p = spawn([balm, emit, "bg-out", "bg-err", "0", "0.2"], {capture: true})
+assert_eq(type(p), "process")
+assert(pid(p) > 0)
+let w = wait(p)
+assert_eq(w, {ok: true, code: 0, out: "bg-out", err: "bg-err"})
+assert(!is_running(p))
+let long = spawn([balm, emit, "", "", "0", "30"], {capture: true})
+assert(is_running(long))
+let still = try { wait(long, 0.2) } catch e { e.kind }
+assert_eq(still, "timeout")
+assert_eq(kill(long), true)
+assert_eq(kill(long), false)
+assert(!wait(long).ok)
+let t1 = clock()
+let jobs = range(4).map(i => spawn([balm, emit, "job{i}", "", "0", "0.4"], {capture: true}))
+assert_eq(jobs.map(wait).map(j => j.out), ["job0", "job1", "job2", "job3"])
+assert(clock() - t1 < 1.5, "4 parallel jobs took {clock() - t1}s; they should overlap")
+
+# --- which
+assert(which("definitely-not-a-real-program-xyz") == null)
+assert(which("cargo") == null || is_file(which("cargo")))
+
+# --- the command `balm` is this interpreter, whether or not one is installed on PATH
+assert_eq(which("balm"), exe_path())
+assert_eq($(balm -c 'print(exe_path())'), exe_path())
+assert_eq($?(balm -c 'exit(4)').code, 4)
+
+# --- term_size: null when stdout is not a terminal, and a capture is a pipe
+assert_eq($(balm -c 'print(term_size())'), "null")
+
+print("ok 06_commands")

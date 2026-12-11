@@ -1,0 +1,144 @@
+# System builtins, modules, argument parsing, and how the balm program itself behaves.
+
+let balm = exe_path()
+let helpers = join_path(script_dir(), "..", "helpers")
+let tmp = tempdir("balm-sys-")
+defer rm(tmp)
+
+# --- script identity
+assert_eq(basename(script_path()), "08_system.balm")
+assert_eq(basename(script_dir()), "scripts")
+assert_eq(args, [])
+assert(os() in ["windows", "linux", "macos"])
+assert(arch() != "")
+assert(cpu_count() >= 1)
+assert(is_file(exe_path()))
+assert(pid() > 0)
+
+# --- parse_args
+let spec = {verbose: false, jobs: 4, ratio: 1.0, out: "dist", tag: [], name: null, dry_run: false}
+assert_eq(parse_args(spec, []), {...spec, _: []})
+let parsed = parse_args(spec, ["--verbose", "--jobs", "8", "--tag", "a", "--tag=b", "src", "--out=build", "--dry-run", "--ratio", "0.5", "more"])
+assert_eq(parsed, {verbose: true, jobs: 8, ratio: 0.5, out: "build", tag: ["a", "b"], name: null, dry_run: true, _: ["src", "more"]})
+assert_eq(parse_args(spec, ["--name", "x", "--", "--verbose", "-z"]), {...spec, name: "x", _: ["--verbose", "-z"]})
+assert_eq(parse_args(spec, ["-"])._, ["-"])
+let unknown = try { parse_args(spec, ["--verbos"]) } catch e { e.msg }
+assert(unknown.contains("--verbos") && unknown.contains("--verbose"), unknown)
+let bad_int = try { parse_args(spec, ["--jobs", "many"]) } catch e { e.msg }
+assert(bad_int.contains("--jobs"), bad_int)
+let no_value = try { parse_args(spec, ["--out"]) } catch e { e.msg }
+assert(no_value.contains("--out"), no_value)
+write("{tmp}/cli.balm", '''
+    let opts = parse_args({verbose: false, jobs: 4, out: "dist"})
+    print(to_json(opts))
+    ''')
+assert_eq($({balm} {tmp}/cli.balm --jobs 2 file.txt).from_json(), {verbose: false, jobs: 2, out: "dist", _: ["file.txt"]})
+let usage = $?({balm} {tmp}/cli.balm --help)
+assert_eq(usage.code, 0)
+assert(usage.out.contains("--jobs") && usage.out.contains("--verbose"), usage.out)
+let wrong = $?({balm} {tmp}/cli.balm --nope)
+assert_eq(wrong.code, 2)
+assert(wrong.err.contains("--nope"), wrong.err)
+
+# --- import
+let lib = import("../helpers/lib.balm")
+assert_eq(lib.greet("ann"), "hello, ann")
+assert_eq(lib.version, "1.2.3")
+assert(!lib.has("_private"))
+assert(!lib.has("_helper"))
+assert_eq(lib.uses_private(), "hidden but reachable from inside")
+lib.loads.push(2)
+assert_eq(import("../helpers/lib.balm").loads, [1, 2], "a module is loaded once")
+let {greet} = import("../helpers/lib.balm")
+assert_eq(greet("bo"), "hello, bo")
+let no_module = try { import("no/such/module.balm") } catch e { e.kind }
+assert_eq(no_module, "io")
+write("{tmp}/broken.balm", "let x = \n")
+let broken = try { import("{tmp}/broken.balm") } catch e { e.kind }
+assert_eq(broken, "syntax")
+
+# --- retry
+let attempts = [0]
+let got = retry(5, () => {
+    attempts[0] += 1
+    if attempts[0] < 3 { throw "not yet" }
+    "finally"
+}, 0.01)
+assert_eq(got, "finally")
+assert_eq(attempts[0], 3)
+let tries = [0]
+let gave_up = try { retry(2, () => { tries[0] += 1; throw "always" }, 0) } catch e { e.msg }
+assert_eq(gave_up, "always")
+assert_eq(tries[0], 2)
+
+# --- assert messages
+let a1 = try { assert(1 == 2, "custom message") } catch e { e }
+assert_eq(a1.kind, "assert")
+assert(a1.msg.contains("custom message"), a1.msg)
+let a2 = try { assert_eq([1, 2], [1, 3]) } catch e { e.msg }
+assert(a2.contains("[1, 2]") && a2.contains("[1, 3]"), a2)
+let a3 = try { assert("yes") } catch e { e.kind }
+assert_eq(a3, "type")
+
+# --- the balm program: exit codes
+write("{tmp}/ok.balm", "print(\"fine\")\n")
+write("{tmp}/throws.balm", "print(\"before\")\nthrow \"exploded\"\nprint(\"after\")\n")
+write("{tmp}/exits.balm", "defer print(\"deferred\")\nexit(int(args[0]))\n")
+write("{tmp}/cmdfail.balm", "$ \{exe_path()} \{args[0]} 9\nprint(\"not reached\")\n")
+write("{tmp}/syntax.balm", "print(\"never runs\")\nlet = 5\n")
+assert_eq($?({balm} {tmp}/ok.balm), {ok: true, code: 0, out: "fine", err: ""})
+let thrown = $?({balm} {tmp}/throws.balm)
+assert_eq([thrown.code, thrown.out], [1, "before"])
+assert(thrown.err.contains("exploded") && thrown.err.contains("throws.balm:2"), thrown.err)
+assert_eq($?({balm} {tmp}/exits.balm 0), {ok: true, code: 0, out: "deferred", err: ""})
+assert_eq($?({balm} {tmp}/exits.balm 42).code, 42)
+# an uncaught command failure exits with that command's exit code
+assert_eq($?({balm} {tmp}/cmdfail.balm {tmp}/exits.balm).code, 9)
+let syn = $?({balm} {tmp}/syntax.balm)
+assert_eq([syn.code, syn.out], [2, ""])
+assert(syn.err.contains("syntax error"), syn.err)
+let nofile = $?({balm} {tmp}/does-not-exist.balm)
+assert_eq(nofile.code, 2)
+assert(nofile.err.contains("does-not-exist.balm"), nofile.err)
+
+# --- the balm program: ways to pass code
+assert_eq($({balm} -c 'print(args)' a "b c"), '["a", "b c"]')
+assert_eq($({balm} - x y <<< 'print("stdin script", args)'), 'stdin script ["x", "y"]')
+assert_eq($({balm} <<< 'print(1 + 1)'), "2")
+let checked = $?({balm} --check {tmp}/ok.balm {tmp}/syntax.balm)
+assert_eq(checked.code, 2)
+assert(!checked.out.contains("never runs") && checked.err.contains("syntax.balm:2"), checked.err)
+assert_eq($?({balm} --check {tmp}/ok.balm).code, 0)
+assert($({balm} --version).starts_with("balm "))
+assert($({balm} --help).contains("balm"))
+let unknown_flag = $?({balm} --frobnicate)
+assert_eq(unknown_flag.code, 2)
+
+# --- help is built in
+assert($({balm} help split).contains("split(text, sep?, limit?)"))
+assert($({balm} help strings).contains("pad_left"))
+assert($({balm} help files).contains("read(path"))
+let nohelp = $?({balm} help definitely_not_a_thing)
+assert(nohelp.code != 0)
+let typo = $?({balm} help splt)
+assert((typo.out + typo.err).contains("split"), "a near miss suggests the right name: {typo}")
+
+# --- input
+let asked = $?({balm} -c 'print(input("name? ").upper())' <<< "ann")
+assert_eq([asked.out, asked.err], ["ANN", "name? "], "the prompt goes to stderr, the answer to stdout")
+assert_eq($({balm} -c 'print(input() ?? "eof")' < {null}), "eof")
+assert_eq($({balm} -c 'print(confirm("ok?"))' 2> {null} <<< "y"), "true")
+assert_eq($({balm} -c 'print(confirm("ok?"))' 2> {null} <<< "nope"), "false")
+assert_eq($({balm} -c 'print(confirm("ok?"))' 2> {null} < {null}), "false")
+assert_eq($({balm} -c 'print(len(read_stdin().lines()))' <<< {["a", "b", "c"]}), "3")
+
+# --- output
+assert_eq($({balm} -c 'print("a", 1, [2], null)'), 'a 1 [2] null')
+assert_eq($?({balm} -c 'eprint("warn")').err, "warn")
+let dbg_out = $?({balm} -c 'print(dbg(1 + 1, "sum") * 2)')
+assert_eq(dbg_out.out, "4")
+assert(dbg_out.err.contains("sum = 2"), dbg_out.err)
+assert_eq(style("x", "red bold"), "x", "no colors when stdout is not a terminal")
+assert_eq($(FORCE_COLOR=1 NO_COLOR={null} {balm} -c 'printn(style("x", "red"))'), "\u{1b}[31mx\u{1b}[0m")
+
+print("ok 08_system")

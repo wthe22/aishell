@@ -1,0 +1,17 @@
+#!/usr/bin/env balm
+# Regenerate docs/builtins.md from the help text built into the balm binary.
+# Run it after changing any builtin's signature or documentation:
+#
+#     cargo run -- scripts/gen-docs.balm
+#
+# `cargo test` fails while the committed file is out of date.
+
+let root = dirname(script_dir())
+let out = "{root}/docs/builtins.md"
+
+let text = $({exe_path()} help --markdown) + "\n"
+let changed = !exists(out) || read(out) != text
+if changed { write(out, text) }
+
+let functions = text.lines().count(l => l.starts_with("### "))
+print("{relpath(out)}: {functions} functions, {if changed { "updated" } else { "already up to date" }}")

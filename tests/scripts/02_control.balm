@@ -1,0 +1,328 @@
+# Control flow, functions, closures, match, destructuring, errors, defer.
+
+# --- if is an expression
+let grade = if 85 >= 90 { "A" } else if 85 >= 80 { "B" } else { "C" }
+assert_eq(grade, "B")
+let nothing = if false { 1 }
+assert_eq(nothing, null)
+
+# --- loops
+let mut_total = 0
+for i in 1..=4 { mut_total += i }
+assert_eq(mut_total, 10)
+
+let seen = []
+for i, x in ["a", "b"] { seen.push("{i}{x}") }
+assert_eq(seen, ["0a", "1b"])
+
+let pairs = []
+for k, v in {x: 1, y: 2} { pairs.push("{k}={v}") }
+assert_eq(pairs, ["x=1", "y=2"])
+
+let chars_seen = []
+for c in "abc" { chars_seen.push(c) }
+assert_eq(chars_seen, ["a", "b", "c"])
+
+let n = 0
+while true {
+    n += 1
+    if n % 2 == 0 { continue }
+    if n > 6 { break }
+}
+assert_eq(n, 7)
+
+let evens = []
+for i in 0..10 {
+    if i % 2 != 0 { continue }
+    if i == 8 { break }
+    evens.push(i)
+}
+assert_eq(evens, [0, 2, 4, 6])
+assert_eq(range(3), [0, 1, 2])
+assert_eq(range(1, 10, 3), [1, 4, 7])
+assert_eq(range(5, 0, -2), [5, 3, 1])
+let down = []
+for i in range(3, 0, -1) { down.push(i) }
+assert_eq(down, [3, 2, 1])
+
+# --- functions
+fn add(a, b) { a + b }
+assert_eq(add(1, 2), 3)
+
+fn greet(name, greeting = "hello") { "{greeting}, {name}" }
+assert_eq(greet("ann"), "hello, ann")
+assert_eq(greet("ann", "hi"), "hi, ann")
+
+fn total(first, ...rest) { first + sum(rest) }
+assert_eq(total(1), 1)
+assert_eq(total(1, 2, 3), 6)
+assert_eq(total(...[4, 5, 6]), 15)
+
+fn early(x) {
+    if x < 0 { return "negative" }
+    "non-negative"
+}
+assert_eq(early(-1), "negative")
+assert_eq(early(1), "non-negative")
+
+fn fib(n) { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+assert_eq(fib(20), 6765)
+
+# a function body may call functions defined further down (they exist by the time it runs)
+fn is_even(n) { if n == 0 { true } else { is_odd(n - 1) } }
+fn is_odd(n) { if n == 0 { false } else { is_even(n - 1) } }
+assert(is_even(10))
+
+# --- lambdas and closures
+let double = x => x * 2
+let plus = (a, b) => a + b
+let block_fn = x => {
+    let y = x + 1
+    y * 10
+}
+assert_eq(double(4), 8)
+assert_eq(plus(1, 2), 3)
+assert_eq(block_fn(1), 20)
+assert_eq((() => 7)(), 7)
+
+fn counter() {
+    let count = 0
+    () => {
+        count += 1
+        count
+    }
+}
+let next = counter()
+next()
+next()
+assert_eq(next(), 3)
+let other = counter()
+assert_eq(other(), 1)
+
+# loop variables are fresh per iteration
+let fns = []
+for i in 0..3 { fns.push(() => i) }
+assert_eq(fns.map(f => f()), [0, 1, 2])
+
+# --- method-call syntax works for any function
+fn shout(s) { s.upper() + "!" }
+assert_eq("hey".shout(), "HEY!")
+assert_eq([3, 1, 2].sort().map(x => x * 2).filter(x => x > 2), [4, 6])
+let obj = {name: "rex", speak: self => "woof from {self.name}"}
+assert_eq(obj.speak(obj), "woof from rex")
+
+# --- match
+fn classify(x) {
+    match x {
+        0 => "zero"
+        1 | 2 | 3 => "small"
+        4..10 => "medium"
+        "str" => "a string"
+        null => "nothing"
+        n if n < 0 => "negative"
+        _ => "big"
+    }
+}
+assert_eq(classify(0), "zero")
+assert_eq(classify(2), "small")
+assert_eq(classify(9), "medium")
+assert_eq(classify(10), "big")
+assert_eq(classify(-5), "negative")
+assert_eq(classify("str"), "a string")
+assert_eq(classify(null), "nothing")
+let described = match [1, 2] {
+    [] => "empty"
+    other => "list of {len(other)}"
+}
+assert_eq(described, "list of 2")
+let blocky = match 3 {
+    3 => {
+        let t = 3 * 3
+        t + 1
+    }
+    _ => 0
+}
+assert_eq(blocky, 10)
+
+# --- destructuring
+let [a, b] = [1, 2]
+assert_eq(a + b, 3)
+let [head, ...tail] = [1, 2, 3]
+assert_eq(head, 1)
+assert_eq(tail, [2, 3])
+let [_, second, ..._] = ["x", "y", "z", "w"]
+assert_eq(second, "y")
+let {host, port} = {host: "h", port: 80, extra: true}
+assert_eq("{host}:{port}", "h:80")
+let {host: h2, port: p2 = 443, missing = "dflt"} = {host: "example"}
+assert_eq([h2, p2, missing], ["example", 443, "dflt"])
+let [x1, [y1, {z: z1}]] = [1, [2, {z: 3}]]
+assert_eq([x1, y1, z1], [1, 2, 3])
+for [k, v] in [["a", 1], ["b", 2]] { assert_eq(type(k) + type(v), "strint") }
+fn connect(opts = {}) {
+    let {host = "localhost", port = 5432, tls = false} = opts
+    "{host}:{port}:{tls}"
+}
+assert_eq(connect(), "localhost:5432:false")
+assert_eq(connect({port: 1}), "localhost:1:false")
+
+# --- parameters can destructure their argument
+let diff = ([p, q]) => p - q
+assert_eq(diff([5, 3]), 2)
+assert_eq(zip([1, 2], [10, 20]).map(([a2, b2]) => a2 + b2), [11, 22])
+assert_eq(items({x: 1, y: 2}).map(([k2, v2]) => "{k2}{v2}"), ["x1", "y2"])
+fn describe({name, age = 0}, prefix = "") { "{prefix}{name} ({age})" }
+assert_eq(describe({name: "ann", age: 30}), "ann (30)")
+assert_eq(describe({name: "bo"}, "> "), "> bo (0)")
+assert_eq([{n: 2}, {n: 1}].sort(({n}) => n).map(({n}) => n), [1, 2])
+let bad_param = try { diff([1]) } catch e { e.msg }
+assert(bad_param.contains("[p, q]"), bad_param)
+
+# --- throw / return / break / continue also work inside expressions
+fn required(rec, key) { rec?.[key] ?? throw "missing {key}" }
+assert_eq(try { required({}, "name") } catch e { e.msg }, "missing name")
+fn first_even(items) {
+    for x in items {
+        let v = if x % 2 == 0 { x } else { continue }
+        return v
+    }
+    null
+}
+assert_eq(first_even([3, 5, 8, 10]), 8)
+fn sign(n) {
+    match n {
+        0 => return "zero"
+        _ => null
+    }
+    if n > 0 { "positive" } else { "negative" }
+}
+assert_eq([sign(0), sign(3), sign(-3)], ["zero", "positive", "negative"])
+
+# --- scoping
+let outer = 1
+{
+    let outer = 2
+    assert_eq(outer, 2)
+}
+assert_eq(outer, 1)
+let shadow = 1
+let shadow = shadow + 1
+assert_eq(shadow, 2)
+
+# --- lists and records are references; clone() copies
+let xs = [1, 2]
+let ys = xs
+ys.push(3)
+assert_eq(xs, [1, 2, 3])
+let zs = clone(xs)
+zs.push(4)
+assert_eq(len(xs), 3)
+let rec = {list: [1], n: 1}
+rec.n += 1
+rec.list[0] = 9
+rec.new_field = "added"
+rec["with space"] = true
+assert_eq(rec, {list: [9], n: 2, new_field: "added", "with space": true})
+xs[-1] = 30
+assert_eq(xs, [1, 2, 30])
+let key = "dyn"
+assert_eq({[key]: 1, ...{a: 2}}, {dyn: 1, a: 2})
+assert_eq([0, ...[1, 2], 3], [0, 1, 2, 3])
+assert_eq(rec?.nope, null)
+assert_eq(null?.anything?.deeper, null)
+assert_eq(rec?.nope ?? "fallback", "fallback")
+assert_eq(xs?.[10], null)
+assert_eq(xs?.[0], 1)
+assert_eq(null?.[0], null)
+assert_eq({a: 1}?.["b"], null)
+
+# --- errors
+let caught = try { throw "boom" } catch e { e.msg }
+assert_eq(caught, "boom")
+let custom = try { throw {msg: "bad input", code: 42} } catch e { e }
+assert_eq(custom.code, 42)
+assert_eq(custom.kind, "error")
+assert(custom.line > 0)
+let type_error = try { "a" + 1 } catch e { e }
+assert_eq(type_error.kind, "type")
+let no_error = try { 5 } catch e { -1 }
+assert_eq(no_error, 5)
+let order = []
+let fin = try {
+    order.push("try")
+    throw "x"
+} catch e {
+    order.push("catch")
+    "recovered"
+} finally {
+    order.push("finally")
+}
+assert_eq(fin, "recovered")
+assert_eq(order, ["try", "catch", "finally"])
+fn rethrow() { try { throw "inner" } catch e { throw "outer: {e.msg}" } }
+assert_eq(try { rethrow() } catch e { e.msg }, "outer: inner")
+# try without catch turns an error into null
+assert_eq(try { throw "ignored" }, null)
+assert_eq(try { int("nope") } ?? 0, 0)
+# finally runs on return
+let log = []
+fn with_finally() {
+    try { return "returned" } finally { log.push("cleanup") }
+}
+assert_eq(with_finally(), "returned")
+assert_eq(log, ["cleanup"])
+
+# --- defer
+let events = []
+fn work() {
+    defer events.push("first registered")
+    defer events.push("second registered")
+    events.push("body")
+    "done"
+}
+assert_eq(work(), "done")
+assert_eq(events, ["body", "second registered", "first registered"])
+fn failing() {
+    defer events.push("deferred despite error")
+    throw "fail"
+}
+try { failing() } catch e { null }
+assert_eq(last(events), "deferred despite error")
+
+# --- statements may span lines
+let chained = [1, 2, 3, 4]
+    .filter(x => x % 2 == 0)
+    .map(x => x * 10)
+assert_eq(chained, [20, 40])
+let long_sum = (1 +
+    2 +
+    3)
+assert_eq(long_sum, 6)
+let either = false
+    || true
+assert(either)
+let spread_sum = 1
+    + 2
+    * 3
+assert_eq(spread_sum, 7)
+let compared = spread_sum
+    == 7
+assert(compared)
+let joined = ["a"]
+    + ["b"]
+assert_eq(joined, ["a", "b"])
+# ...but a line starting with `-`, `!`, `[` or `(` is a statement of its own
+fn negate(flag) {
+    let copy = flag
+    !copy
+}
+assert_eq(negate(true), false)
+fn minus_one() {
+    let unused = 5
+    -1
+}
+assert_eq(minus_one(), -1)
+let semi = 1; let colon = 2
+assert_eq(semi + colon, 3)
+
+print("ok 02_control")

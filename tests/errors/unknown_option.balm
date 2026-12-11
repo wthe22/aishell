@@ -1,0 +1,3 @@
+# expect: unknown option `depht`
+# expect: depth
+walk(".", {depht: 1})

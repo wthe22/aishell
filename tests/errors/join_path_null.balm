@@ -1,0 +1,4 @@
+# expect: join_path(): argument 2 must be a str, got null
+# exit: 1
+let name = env.BALM_SURELY_NOT_SET
+print(join_path("out", name))

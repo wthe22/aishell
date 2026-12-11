@@ -1,0 +1,8 @@
+# A module for the import() test.
+let version = "1.2.3"
+let _private = "hidden"
+let loads = [1]
+
+fn greet(name) { "hello, {name}" }
+fn _helper() { "hidden too" }
+fn uses_private() { _private + " but reachable from inside" }

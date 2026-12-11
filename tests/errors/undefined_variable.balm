@@ -1,0 +1,5 @@
+# expect: undefined variable `coutn`
+# expect: did you mean `count`
+# exit: 1
+let count = 1
+print(coutn)

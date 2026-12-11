@@ -1,0 +1,7 @@
+# emit.balm <stdout text> <stderr text> <exit code> [sleep seconds]
+# A tiny configurable program for testing how commands are captured.
+let [out, err, code, ...more] = args
+if len(more) > 0 { sleep(float(more[0])) }
+if out != "" { print(out) }
+if err != "" { eprint(err) }
+exit(int(code))

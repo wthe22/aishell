@@ -1,0 +1,4 @@
+# expect: maximum call depth (1000) exceeded
+# expect: calls itself forever
+fn loop_forever(n) { loop_forever(n + 1) }
+loop_forever(0)

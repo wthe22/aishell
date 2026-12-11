@@ -1,0 +1,4 @@
+# expect: expected end of statement
+# expect: functions are defined with `fn`
+# exit: 2
+def double(x) { x * 2 }

@@ -1,0 +1,6 @@
+# expect: boom
+# expect: in inner (called at
+# expect: in outer (called at
+fn inner() { throw "boom" }
+fn outer() { inner() }
+outer()

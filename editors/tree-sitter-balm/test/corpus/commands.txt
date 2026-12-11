@@ -1,0 +1,268 @@
+========================================
+line form
+========================================
+
+$ git status --short
+$? make -j{cpu_count()} C:\dir\f a#b ~/x # trailing comment
+let r = $? cargo test
+if ok { $ git status }
+$ cp {files} backup/ \
+    --verbose
+print(1)
+
+----------------------------------------
+
+(source_file
+  (command
+    (stage
+      (command_name
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))))
+  (command
+    (stage
+      (command_name
+        (command_text))
+      (argument
+        (command_text)
+        (interpolation
+          (call_expression
+            (identifier)
+            (arguments))))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))))
+  (comment)
+  (let_statement
+    (identifier)
+    (command
+      (stage
+        (command_name
+          (command_text))
+        (argument
+          (command_text)))))
+  (if_expression
+    (identifier)
+    (block
+      (command
+        (stage
+          (command_name
+            (command_text))
+          (argument
+            (command_text))))))
+  (command
+    (stage
+      (command_name
+        (command_text))
+      (argument
+        (interpolation
+          (identifier)))
+      (argument
+        (command_text))
+      (argument
+        (command_text))))
+  (call_expression
+    (identifier)
+    (arguments
+      (number))))
+
+========================================
+capture form
+========================================
+
+let out = $(git ls-files).lines()
+let r = $?(cargo test
+  --release)   # spans lines
+f($?(cmd a b), 2)
+"{$(hostname)}: {$(git rev-parse HEAD)[..7]}"
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (call_expression
+      (member_expression
+        (command_substitution
+          (stage
+            (command_name
+              (command_text))
+            (argument
+              (command_text))))
+        (identifier))
+      (arguments)))
+  (let_statement
+    (identifier)
+    (command_substitution
+      (stage
+        (command_name
+          (command_text))
+        (argument
+          (command_text))
+        (argument
+          (command_text)))))
+  (comment)
+  (call_expression
+    (identifier)
+    (arguments
+      (command_substitution
+        (stage
+          (command_name
+            (command_text))
+          (argument
+            (command_text))
+          (argument
+            (command_text))))
+      (number)))
+  (string
+    (interpolation
+      (command_substitution
+        (stage
+          (command_name
+            (command_text)))))
+    (string_content)
+    (interpolation
+      (index_expression
+        (command_substitution
+          (stage
+            (command_name
+              (command_text))
+            (argument
+              (command_text))
+            (argument
+              (command_text))))
+        (slice
+          (number))))))
+
+========================================
+pipes, redirects, environment
+========================================
+
+$ git log --oneline -n {count} --format="%h %s" 2>&1 | head -5 > out.txt
+$ sort < in.txt >> out.txt 2> {null}
+$ tool &> all.log
+let o = $(MODE=fast DEBUG= {balm} -c 'print(1)' <<< {["l1", "l2"]})
+
+----------------------------------------
+
+(source_file
+  (command
+    (stage
+      (command_name
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (interpolation
+          (identifier)))
+      (argument
+        (command_text)
+        (string
+          (string_content)))
+      (redirect))
+    (stage
+      (command_name
+        (command_text))
+      (argument
+        (command_text))
+      (redirect
+        (argument
+          (command_text)))))
+  (command
+    (stage
+      (command_name
+        (command_text))
+      (redirect
+        (argument
+          (command_text)))
+      (redirect
+        (argument
+          (command_text)))
+      (redirect
+        (argument
+          (interpolation
+            (null))))))
+  (command
+    (stage
+      (command_name
+        (command_text))
+      (redirect
+        (argument
+          (command_text)))))
+  (let_statement
+    (identifier)
+    (command_substitution
+      (stage
+        (variable_assignment
+          (variable_name)
+          (argument
+            (command_text)))
+        (variable_assignment
+          (variable_name))
+        (command_name
+          (interpolation
+            (identifier)))
+        (argument
+          (command_text))
+        (argument
+          (raw_string))
+        (redirect
+          (argument
+            (interpolation
+              (list
+                (string
+                  (string_content))
+                (string
+                  (string_content))))))))))
+
+========================================
+in a command, operators and keywords are just text
+========================================
+
+$ expr 1 + 2 == 3
+$ echo for x in list . .. -x=1
+
+----------------------------------------
+
+(source_file
+  (command
+    (stage
+      (command_name
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))))
+  (command
+    (stage
+      (command_name
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text))
+      (argument
+        (command_text)))))

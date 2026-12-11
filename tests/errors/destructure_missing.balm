@@ -1,0 +1,3 @@
+# expect: the record has no field `port`
+# expect: port =
+let {host, port} = {host: "h"}

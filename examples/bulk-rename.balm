@@ -1,0 +1,43 @@
+#!/usr/bin/env balm
+# Rename files with a regular expression. Shows the plan first; nothing changes without --apply.
+#
+#   balm examples/bulk-rename.balm 'IMG_(\d+)' 'holiday-$1' photos/*.jpg
+#   balm examples/bulk-rename.balm 'IMG_(\d+)' 'holiday-$1' photos/*.jpg --apply
+#
+# (The glob is expanded by Balm itself when you call this from a Balm script or the Balm shell;
+#  from another shell, quote the pattern and pass --glob 'photos/*.jpg'.)
+
+let opts = parse_args({apply: false, glob: []})
+if len(opts._) < 2 {
+    eprint("usage: bulk-rename.balm <pattern> <replacement> <files...> [--glob PATTERN] [--apply]")
+    exit(2)
+}
+let [pattern, replacement, ...files] = opts._
+let files = files + opts.glob.flat_map(glob)
+
+# Work out every move before touching anything, so problems are found up front.
+let plan = files
+    .filter(is_file)
+    .map(f => {from: f, to: join_path(dirname(f), re_replace(basename(f), pattern, replacement))})
+    .filter(m => m.from != m.to)
+
+if plan.is_empty() {
+    print("Nothing to rename.")
+    exit(0)
+}
+
+let targets = plan.map(m => m.to)
+let clashes = targets.filter(t => targets.count(t) > 1 || (exists(t) && !(t in plan.map(m => m.from)))).unique()
+if !clashes.is_empty() {
+    eprint("refusing to rename: these names would collide or overwrite existing files:")
+    clashes.each(c => eprint("  " + c))
+    exit(1)
+}
+
+print(table(plan.map(m => {from: m.from, "": "->", to: basename(m.to)})))
+if !opts.apply {
+    print("\n{len(plan)} file(s) would be renamed. Add --apply to do it.")
+    exit(0)
+}
+for m in plan { mv(m.from, m.to) }
+print("\nRenamed {len(plan)} file(s).")

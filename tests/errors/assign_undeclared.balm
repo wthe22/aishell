@@ -1,0 +1,3 @@
+# expect: cannot assign to undefined variable `total`
+# expect: let total
+total = 5

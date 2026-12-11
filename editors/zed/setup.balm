@@ -1,0 +1,68 @@
+#!/usr/bin/env balm
+# Prepare the Balm extension for Zed on this machine. Run it once, and again whenever
+# something under editors/tree-sitter-balm changes:
+#
+#   balm editors/zed/setup.balm
+#
+# Zed loads a grammar from a git repository at one exact commit, so this script
+#   1. copies the highlighting rules from the grammar into the extension,
+#   2. keeps a small git repository with a copy of the grammar in editors/zed/grammar-repo
+#      (created the first time) and commits whatever changed,
+#   3. writes extension.toml, pointing at that repository and that commit.
+# Both are specific to this machine and ignored by the project's own git.
+# Nothing is pushed anywhere, and nothing outside editors/zed is touched.
+
+let extension = script_dir()
+let grammar = abspath(join_path(extension, "../tree-sitter-balm"))
+
+for needed in ["src/parser.c", "src/scanner.c", "queries/highlights.scm"] {
+    if !is_file(join_path(grammar, needed)) {
+        throw "{grammar}/{needed} is missing: run `tree-sitter generate` in that folder first"
+    }
+}
+if which("git") == null { throw "git is required: Zed fetches the grammar with it" }
+
+# 1. one source of truth for the colors
+cp(join_path(grammar, "queries/highlights.scm"), join_path(extension, "languages/balm/highlights.scm"))
+
+# 2. a commit for Zed to fetch: a copy of the grammar in a repository of its own, so that
+#    editors/tree-sitter-balm stays an ordinary folder of the project
+#    (a local identity, so that your own git settings do not matter)
+let repo = abspath(join_path(extension, "grammar-repo"))
+mkdir(repo)
+for old in ls(repo) {
+    if basename(old) != ".git" { rm(old) }
+}
+for item in ls(grammar) {
+    if basename(item) != ".git" { cp(item, join_path(repo, basename(item))) }
+}
+let rev = cd(repo, () => {
+    if !exists(".git") { $ git init --quiet --initial-branch=main }
+    $ git add --all
+    if $(git status --porcelain) != "" {
+        $ git -c user.name=Balm -c user.email=balm@localhost commit --quiet -m "Balm grammar"
+    }
+    $(git rev-parse HEAD)
+})
+
+# 3. the manifest
+let url = if repo.starts_with("/") { "file://{repo}" } else { "file:///{repo}" }
+write(join_path(extension, "extension.toml"), """
+    # Written by setup.balm: the grammar's location and commit are specific to this machine.
+    id = "balm"
+    name = "Balm"
+    version = "0.1.0"
+    schema_version = 1
+    authors = ["Balm"]
+    description = "Syntax highlighting for the Balm scripting language"
+
+    [grammars.balm]
+    repository = "{url}"
+    rev = "{rev}"
+    """)
+
+print("Zed extension ready (grammar commit {rev[..12]}).")
+print("In Zed: open the command palette, run `zed: install dev extension`, choose this folder:")
+print("  {native_path(extension)}")
+print("After a later change to the grammar: run this script again, then press Rebuild next to")
+print("Balm on Zed's Extensions page.")

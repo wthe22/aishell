@@ -1,0 +1,4 @@
+# expect: undefined variable `None`
+# expect: written `null`
+# exit: 1
+let x = None

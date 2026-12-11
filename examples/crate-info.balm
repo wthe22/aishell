@@ -1,0 +1,29 @@
+#!/usr/bin/env balm
+# Look up crates on crates.io: latest version, downloads, last update. Shows fetch() with JSON.
+#
+#   balm examples/crate-info.balm serde regex tokio
+
+let names = if args.is_empty() { ["regex", "indexmap", "ureq"] } else { args }
+
+fn lookup(name) {
+    # check: false = give me the response even for 404, so one typo does not stop the whole run
+    let r = fetch("https://crates.io/api/v1/crates/{url_encode(name)}", {
+        headers: {"User-Agent": "balm-example"},
+        timeout: 15,
+        check: false,
+    })
+    if r.status == 404 { return {crate: name, version: "(not found)"} }
+    if !r.ok { throw "crates.io answered {r.status} for {name}" }
+    let c = r.json.crate
+    {
+        crate: c.name,
+        version: c.max_stable_version ?? c.max_version,
+        downloads: "{c.downloads:,}",
+        updated: date("%Y-%m-%d", parse_date(c.updated_at)),
+        about: (c.description ?? "").trim().truncate(48),
+    }
+}
+
+# retry() repeats a flaky call; each lookup gets up to 3 attempts, 1s then 2s apart.
+let rows = names.map(n => retry(3, () => lookup(n), 1))
+print(table(rows, ["crate", "version", "downloads", "updated", "about"]))

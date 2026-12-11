@@ -1,0 +1,3 @@
+# expect: command not found: definitely-not-a-real-program-xyz
+# exit: 127
+$ definitely-not-a-real-program-xyz --version

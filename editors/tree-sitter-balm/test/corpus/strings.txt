@@ -1,0 +1,123 @@
+========================================
+interpolation and escapes
+========================================
+
+"hi {name}, {1 + 1} {name.upper()}"
+"{1234.5:,.2f}|{42:>6}|{x:?}"
+"a\{b\tc \u{1F600} \x41 # not a comment"
+"{["a", "b"].join(" ")}"
+"v={ {a: 1}.a }"
+
+----------------------------------------
+
+(source_file
+  (string
+    (string_content)
+    (interpolation
+      (identifier))
+    (string_content)
+    (interpolation
+      (binary_expression
+        (number)
+        (number)))
+    (string_content)
+    (interpolation
+      (call_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (arguments))))
+  (string
+    (interpolation
+      (number)
+      (format_spec))
+    (string_content)
+    (interpolation
+      (number)
+      (format_spec))
+    (string_content)
+    (interpolation
+      (identifier)
+      (format_spec)))
+  (string
+    (string_content)
+    (escape_sequence)
+    (string_content)
+    (escape_sequence)
+    (string_content)
+    (escape_sequence)
+    (string_content)
+    (escape_sequence)
+    (string_content))
+  (string
+    (interpolation
+      (call_expression
+        (member_expression
+          (list
+            (string
+              (string_content))
+            (string
+              (string_content)))
+          (identifier))
+        (arguments
+          (string
+            (string_content))))))
+  (string
+    (string_content)
+    (interpolation
+      (member_expression
+        (record
+          (pair
+            (identifier)
+            (number)))
+        (identifier)))))
+
+========================================
+raw strings
+========================================
+
+'raw {name} \n'
+re_find("v1.20.3", '(\d+)\.(\d+)')
+'C:\dir\file'
+
+----------------------------------------
+
+(source_file
+  (raw_string)
+  (call_expression
+    (identifier)
+    (arguments
+      (string
+        (string_content))
+      (raw_string)))
+  (raw_string))
+
+========================================
+multi-line strings
+========================================
+
+let text = """
+    first "quoted" line  # not a comment
+      indented, {name}
+    """
+let raw = '''
+  multi 'line' raw {x}
+'''
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (string
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (interpolation
+        (identifier))
+      (string_content)))
+  (let_statement
+    (identifier)
+    (raw_string)))

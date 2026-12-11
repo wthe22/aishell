@@ -1,0 +1,4 @@
+# expect: `&&` is not needed in commands
+# expect: on its own line
+# exit: 2
+$ cd build && make

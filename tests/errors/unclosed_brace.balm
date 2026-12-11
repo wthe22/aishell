@@ -1,0 +1,5 @@
+# expect: unclosed `{`
+# expect: unclosed_brace.balm:4:8
+# exit: 2
+fn f() {
+    print("x")

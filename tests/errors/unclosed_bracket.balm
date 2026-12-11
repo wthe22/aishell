@@ -1,0 +1,3 @@
+# expect: syntax error
+# exit: 2
+let xs = [1, 2

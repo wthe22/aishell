@@ -1,0 +1,30 @@
+[package]
+name = "balm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+description = "Balm: a scripting shell with real data, strict errors, and commands without quoting pain"
+readme = "README.md"
+keywords = ["shell", "scripting", "language", "interpreter"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "balm"
+path = "src/main.rs"
+
+[features]
+default = ["net"]
+# fetch() and download(). Turn it off (--no-default-features) for a smaller binary without the TLS stack.
+net = ["dep:ureq"]
+
+[dependencies]
+indexmap = "2"
+regex = "1"
+ureq = { version = "2", optional = true }
+rustyline = "14"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

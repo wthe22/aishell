@@ -1,0 +1,3 @@
+# expect: len()
+# expect: got int
+len(5)

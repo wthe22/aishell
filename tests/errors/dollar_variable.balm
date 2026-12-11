@@ -1,0 +1,3 @@
+# expect: {HOME}
+# exit: 2
+$ echo $HOME

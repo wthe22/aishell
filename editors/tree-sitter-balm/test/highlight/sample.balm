@@ -1,0 +1,41 @@
+# a comment
+# <- comment
+let name = "Ada {1 + 1:>4}\n"
+# <- keyword
+#   ^ variable
+#          ^ string
+#               ^ punctuation.special
+#                ^ number
+#                     ^ string.special
+#                          ^ string.escape
+fn greet(who, times = 2) { print(who.upper()) }
+# <- keyword
+#  ^ function
+#        ^ variable.parameter
+#                     ^ number
+#                          ^ function
+#                                ^ variable
+#                                    ^ function.method
+let r = {port: 80, ok: true, none: null}
+#        ^ property
+#              ^ number
+#                      ^ boolean
+#                                  ^ constant.builtin
+$ git log --oneline {env.HOME} "x" > out.txt
+# <- punctuation.special
+# ^ function
+#         ^ constant
+#                    ^ variable.special
+#                        ^ property
+#                               ^ string
+#                                  ^ operator
+let out = $?(MODE=fast cargo test)
+#         ^ punctuation.special
+#            ^ property
+#                      ^ function
+#                                ^ punctuation.special
+for x in xs { if x in ys { break } }
+# <- keyword
+#     ^ keyword
+#                  ^ keyword
+#                          ^ keyword

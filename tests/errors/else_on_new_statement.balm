@@ -1,0 +1,4 @@
+# expect: `else` must follow the closing `}`
+# exit: 2
+if true { print(1) };
+else { print(2) }

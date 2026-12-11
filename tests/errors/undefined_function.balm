@@ -1,0 +1,3 @@
+# expect: undefined function `pritn`
+# expect: did you mean `print`
+pritn("x")

@@ -1,0 +1,3 @@
+# expect: undefined variable `nmae`
+let name = "x"
+print("hello {nmae}")

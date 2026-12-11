@@ -1,0 +1,4 @@
+# expect: invalid format spec
+# expect: if this `{` was meant literally
+# exit: 1
+let data = from_json("{"a": 1}")

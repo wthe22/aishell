@@ -1,0 +1,6 @@
+# expect: expected an expression, found `//`
+# expect: comments start with `#`
+# exit: 2
+let x = 1
+// a comment out of habit
+print(x)

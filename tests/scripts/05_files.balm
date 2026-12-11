@@ -1,0 +1,186 @@
+# File, directory and path builtins. Everything happens inside a temporary directory.
+
+let tmp = tempdir("balm-test-")
+defer rm(tmp)
+assert(is_dir(tmp))
+assert(!tmp.contains("\\"), "paths use forward slashes: {tmp}")
+
+# --- read / write
+let f = "{tmp}/a/b/note.txt"
+assert_eq(write(f, "one\ntwo\n"), f)
+assert(is_file(f))
+assert(exists(f))
+assert(!exists("{tmp}/nope"))
+assert_eq(read(f), "one\ntwo\n")
+assert_eq(read_lines(f), ["one", "two"])
+append(f, "three\n")
+assert_eq(read_lines(f), ["one", "two", "three"])
+write_lines("{tmp}/lines.txt", ["x", "y"])
+assert_eq(read("{tmp}/lines.txt"), "x\ny\n")
+append("{tmp}/new/dir/log.txt", "first\n")
+assert_eq(read("{tmp}/new/dir/log.txt"), "first\n")
+write("{tmp}/unicode.txt", "héllo 😀\n")
+assert_eq(read("{tmp}/unicode.txt"), "héllo 😀\n")
+write("{tmp}/crlf.txt", "a\r\nb\r\n")
+assert_eq(read_lines("{tmp}/crlf.txt"), ["a", "b"])
+
+let missing = try { read("{tmp}/missing.txt") } catch e { e }
+assert_eq(missing.kind, "io")
+assert(missing.msg.contains("no such file"), missing.msg)
+assert(missing.path.ends_with("missing.txt"))
+
+# --- stat / touch
+let st = stat(f)
+assert_eq(st.type, "file")
+assert_eq(st.size, 14)
+assert(st.is_file && !st.is_dir)
+assert(st.modified > 1700000000)
+assert_eq(stat(tmp).type, "dir")
+touch("{tmp}/empty.txt")
+assert_eq(stat("{tmp}/empty.txt").size, 0)
+assert_eq(read("{tmp}/empty.txt"), "")
+
+# --- listing
+mkdir("{tmp}/tree/sub/deep")
+write("{tmp}/tree/one.rs", "fn main() \{}\n")
+write("{tmp}/tree/two.md", "# TODO write docs\n")
+write("{tmp}/tree/sub/three.rs", "// TODO: fix\nlet x = 1;\n")
+write("{tmp}/tree/sub/deep/four.rs", "")
+write("{tmp}/tree/.hidden", "secret TODO")
+let rel = p => relpath(p, "{tmp}/tree")
+assert_eq(ls("{tmp}/tree").map(rel), [".hidden", "one.rs", "sub", "two.md"])
+assert_eq(walk("{tmp}/tree").map(rel), ["one.rs", "sub/deep/four.rs", "sub/three.rs", "two.md"])
+assert_eq(walk("{tmp}/tree", {hidden: true}).map(rel).first(), ".hidden")
+assert_eq(walk("{tmp}/tree", {dirs: true}).map(rel), ["one.rs", "sub", "sub/deep", "sub/deep/four.rs", "sub/three.rs", "two.md"])
+assert_eq(walk("{tmp}/tree", {depth: 1}).map(rel), ["one.rs", "two.md"])
+assert_eq(glob("{tmp}/tree/*.rs").map(rel), ["one.rs"])
+assert_eq(glob("{tmp}/tree/**/*.rs").map(rel), ["one.rs", "sub/deep/four.rs", "sub/three.rs"])
+assert_eq(glob("{tmp}/tree/*").map(rel), ["one.rs", "sub", "two.md"])
+assert_eq(glob("{tmp}/tree/.*").map(rel), [".hidden"])
+assert_eq(glob("{tmp}/tree/t?o.md").map(rel), ["two.md"])
+assert_eq(glob("{tmp}/tree/[a-o]*.rs").map(rel), ["one.rs"])
+assert_eq(glob("{tmp}/tree/*.zip"), [])
+assert(glob_match("**/*.test.js", "src/a/b.test.js"))
+assert(glob_match("*.rs", "main.rs"))
+assert(!glob_match("*.rs", "src/main.rs"))
+let bad_opt = try { walk(tmp, {depht: 1}) } catch e { e.msg }
+assert(bad_opt.contains("depht"), bad_opt)
+
+# --- grep
+let hits = grep("TODO", "{tmp}/tree")
+assert_eq(hits.map(h => rel(h.file)), ["sub/three.rs", "two.md"])
+assert_eq(hits[0].line, 1)
+assert_eq(hits[0].text, "// TODO: fix")
+assert_eq(grep('^let', "{tmp}/tree/sub/three.rs").map(h => h.line), [2])
+assert_eq(grep("nothing-matches-this", "{tmp}/tree"), [])
+
+# --- copy / move / remove
+assert_eq(cp(f, "{tmp}/copy.txt"), "{tmp}/copy.txt")
+assert_eq(read("{tmp}/copy.txt"), read(f))
+assert_eq(cp(f, "{tmp}/into/"), "{tmp}/into/note.txt")
+assert(is_file("{tmp}/into/note.txt"))
+cp("{tmp}/tree", "{tmp}/tree2")
+assert_eq(walk("{tmp}/tree2").len(), 4)
+assert(is_file("{tmp}/tree2/.hidden"))
+assert_eq(mv("{tmp}/copy.txt", "{tmp}/moved.txt"), "{tmp}/moved.txt")
+assert(!exists("{tmp}/copy.txt"))
+assert_eq(mv("{tmp}/moved.txt", "{tmp}/into/"), "{tmp}/into/moved.txt")
+mv("{tmp}/tree2", "{tmp}/tree3")
+assert(is_dir("{tmp}/tree3/sub/deep"))
+assert_eq(rm("{tmp}/tree3"), true)
+assert_eq(rm("{tmp}/tree3"), false)
+assert(!exists("{tmp}/tree3"))
+assert_eq(mkdir("{tmp}/tree"), "{tmp}/tree")
+
+# --- edit
+let cfg = "{tmp}/Cargo.toml"
+write(cfg, "name = \"x\"\nversion = \"0.1.0\"\n# version history\n")
+assert_eq(edit(cfg, 'version = "0.1.0"', 'version = "0.2.0"'), 1)
+assert(read(cfg).contains('version = "0.2.0"'))
+let not_found = try { edit(cfg, "absent text", "y") } catch e { e.msg }
+assert(not_found.contains("not found"), not_found)
+let ambiguous = try { edit(cfg, "version", "v") } catch e { e.msg }
+assert(ambiguous.contains("2"), ambiguous)
+assert_eq(edit(cfg, "version", "v", {all: true}), 2)
+write("{tmp}/crlf2.txt", "a\r\nb\r\nc\r\n")
+assert_eq(edit("{tmp}/crlf2.txt", "a\nb", "x\ny"), 1)
+assert_eq(read("{tmp}/crlf2.txt"), "x\r\ny\r\nc\r\n")
+
+# --- temp files
+let tf = tempfile(".json")
+defer rm(tf)
+assert(tf.ends_with(".json"))
+assert_eq(read(tf), "")
+
+# --- paths
+assert_eq(basename("src/main.rs"), "main.rs")
+assert_eq(basename("src/dir/"), "dir")
+assert_eq(dirname("src/main.rs"), "src")
+assert_eq(dirname("main.rs"), ".")
+assert_eq(dirname("/"), "/")
+assert_eq(ext("archive.tar.gz"), "gz")
+assert_eq(ext("Makefile"), "")
+assert_eq(ext(".gitignore"), "")
+assert_eq(stem("src/main.rs"), "main")
+assert_eq(stem(".gitignore"), ".gitignore")
+assert_eq(with_ext("notes.md", "html"), "notes.html")
+assert_eq(with_ext("dir/notes", "txt"), "dir/notes.txt")
+assert_eq(with_ext("notes.md", ""), "notes")
+assert_eq(join_path("a", "b", "c.txt"), "a/b/c.txt")
+assert_eq(join_path("a/", "b"), "a/b")
+assert_eq(join_path("a", "/abs", "c"), "/abs/c")
+assert_eq(relpath("{tmp}/tree/sub/three.rs", "{tmp}/tree"), "sub/three.rs")
+assert_eq(relpath("{tmp}/other", "{tmp}/tree"), "../other")
+assert_eq(abspath("{tmp}/tree/../tree/./one.rs"), "{tmp}/tree/one.rs")
+assert(abspath("x").starts_with(cwd()))
+assert(is_dir(home()))
+if os() == "windows" {
+    assert_eq(native_path("a/b"), 'a\b')
+    assert_eq(basename('C:\Users\me\file.txt'), "file.txt")
+    assert_eq(dirname('C:\Users\me\file.txt'), "C:/Users/me")
+} else {
+    assert_eq(native_path("a/b"), "a/b")
+}
+
+# --- cd
+let before = cwd()
+let inside = cd("{tmp}/tree", () => {
+    assert(is_file("one.rs"))
+    cwd()
+})
+assert_eq(cwd(), before)
+assert_eq(basename(inside), "tree")
+try { cd("{tmp}/tree", () => { throw "oops" }) } catch e { null }
+assert_eq(cwd(), before)
+cd("{tmp}/tree")
+assert_eq(ls().len(), 4)
+assert_eq(ls(".")[1], "one.rs")
+cd(before)
+let no_dir = try { cd("{tmp}/does-not-exist") } catch e { e.kind }
+assert_eq(no_dir, "io")
+
+# --- rm refuses to delete the directory you are standing in (checked inside the temp dir only)
+mkdir("{tmp}/guard/inner")
+let refused = cd("{tmp}/guard/inner", () => [
+    try { rm(".") } catch e { e.msg },
+    try { rm("..") } catch e { e.msg },
+])
+assert(refused.all(m => type(m) == "str" && m.contains("refusing")), str(refused))
+assert(is_dir("{tmp}/guard/inner"))
+let empty_path = try { rm("") } catch e { e.msg }
+assert(empty_path.contains("empty"), empty_path)
+
+# --- json files
+write_json("{tmp}/data.json", {name: "x", list: [1, 2.5, null, true], nested: {k: "v"}})
+assert_eq(read_json("{tmp}/data.json"), {name: "x", list: [1, 2.5, null, true], nested: {k: "v"}})
+assert(read("{tmp}/data.json").ends_with("}\n"))
+assert_eq(hash_file(f), sha256(read(f)))
+
+print("ok 05_files")
+
+# --- join_path takes strings only: a null or a number must not silently become a path component
+assert_eq(join_path("tmp", "a", "b.txt"), "tmp/a/b.txt")
+for bad in [null, 0, ["x"], true] {
+    let e = try { join_path("tmp", bad); null } catch e { e }
+    assert(e != null && e.kind == "type" && e.msg.contains("must be a str"), repr(bad))
+}

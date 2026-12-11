@@ -1,0 +1,3 @@
+# expect: command not found: cd
+# expect: cd(
+$ cd /tmp

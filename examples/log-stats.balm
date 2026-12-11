@@ -1,0 +1,65 @@
+#!/usr/bin/env balm
+# Summarize a log file: lines per level, slowest requests, most frequent errors.
+#
+#   balm examples/log-stats.balm [access.log]
+#
+# Without a file it generates a small sample log first, so you can just run it.
+
+fn sample_log(path) {
+    let levels = ["INFO", "INFO", "INFO", "INFO", "WARN", "ERROR"]
+    let routes = ["/", "/login", "/api/items", "/api/items/42", "/static/app.js"]
+    let problems = ["upstream timed out", "connection reset by peer", "invalid session token"]
+    let start = parse_date("2026-03-01 09:00:00")
+    let out = []
+    for i in 0..400 {
+        let level = choice(levels)
+        let stamp = date("%Y-%m-%d %H:%M:%S", start + i * 7)
+        let detail = if level == "ERROR" { choice(problems) } else { "ok" }
+        out.push("{stamp} {level:<5} GET {choice(routes)} {random_int(3, 900)}ms {detail}")
+    }
+    write_lines(path, out)
+}
+
+let path = args.get(0)
+if path == null {
+    path = tempfile(".log")
+    defer rm(path)
+    sample_log(path)
+    print("(no file given: analysing a generated sample)\n")
+}
+
+# One regex with named groups turns each line into a record.
+let line_re = '^(?P<day>\S+) (?P<time>\S+) (?P<level>\w+)\s+(?P<method>\w+) (?P<route>\S+) (?P<ms>\d+)ms (?P<detail>.*)$'
+let [entries, unparsed] = read_lines(path)
+    .map(l => re_groups(l, line_re) ?? l)
+    .partition(e => type(e) == "record")
+let entries = entries.map(e => {...e, ms: int(e.ms)})
+
+print(style("Lines per level", "bold"))
+for level, n in entries.count_by(e => e.level) {
+    print("  {level:<6}{n:>5}  {"#".repeat(ceil(n * 40 / len(entries)))}")
+}
+
+print()
+print(style("Slowest routes (average)", "bold"))
+let by_route = entries.group_by(e => e.route)
+let routes = by_route
+    .map((route, es) => {route: route, hits: len(es), avg_ms: round(avg(es.map(e => e.ms))), max_ms: max(es.map(e => e.ms))})
+    .sort(r => -r.avg_ms)
+print(table(routes))
+
+let errors = entries.filter(e => e.level == "ERROR")
+if !errors.is_empty() {
+    print()
+    print(style("Most frequent errors", "bold"))
+    let counts = errors.count_by(e => e.detail)
+    for [detail, n] in items(counts).sort(([_, n]) => -n) {
+        print("  {n:>4}  {detail}")
+    }
+    let first = errors.first()
+    print("\n  first error at {first.day} {first.time} on {first.route}")
+}
+
+if !unparsed.is_empty() {
+    eprint("\nwarning: {len(unparsed)} line(s) did not match the expected format, e.g.: {unparsed[0].truncate(60)}")
+}

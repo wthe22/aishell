@@ -1,0 +1,5 @@
+# expect: found `elif`
+# expect: write `else if`
+# exit: 2
+let n = 2
+if n == 1 { print("one") } elif n == 2 { print("two") }

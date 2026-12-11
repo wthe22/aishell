@@ -1,0 +1,92 @@
+# Data formats, encoding and time.
+
+# --- JSON
+assert_eq(to_json({name: "x", tags: [1, 2]}), '{"name":"x","tags":[1,2]}')
+assert_eq(to_json([1, 2.5, "s", true, null]), '[1,2.5,"s",true,null]')
+assert_eq(to_json("quote\" slash\\ nl\n tab\t uni é"), '"quote\" slash\\ nl\n tab\t uni é"')
+assert_eq(to_json({a: {b: [1]}}, 2), "\{\n  \"a\": \{\n    \"b\": [\n      1\n    ]\n  }\n}")
+assert_eq(to_json({}), "\{}")
+assert_eq(to_json([]), "[]")
+assert_eq(to_json(1.0), "1.0")
+assert_eq(from_json('{"a": [1, 2.5, "x", true, null], "b": {"c": {}}}'), {a: [1, 2.5, "x", true, null], b: {c: {}}})
+assert_eq(from_json('"é😀\n"'), "é😀\n")
+assert_eq(from_json(" 42 "), 42)
+assert_eq(type(from_json("1e3")), "float")
+assert_eq(from_json("12345678901234567890"), 12345678901234567890.0)
+let roundtrip = {s: "héllo \"q\"", n: -3, f: 0.5, l: [[], {}], nil: null}
+assert_eq(from_json(to_json(roundtrip)), roundtrip)
+assert_eq(from_json(to_json(roundtrip, 4)), roundtrip)
+let bad = try { from_json('{"a": [1, 2,}') } catch e { e }
+assert(bad.msg.contains("line 1"), bad.msg)
+assert_eq(bad.kind, "json")
+let not_json = try { to_json(print) } catch e { e.kind }
+assert_eq(not_json, "json")
+assert_eq(keys(from_json('{"z": 1, "a": 2}')), ["z", "a"])
+
+# --- CSV
+let csv = "name,age,note\nann,30,\"likes, commas\"\nbob,25,\"says \"\"hi\"\"\"\n"
+let rows = from_csv(csv)
+assert_eq(rows, [
+    {name: "ann", age: "30", note: "likes, commas"},
+    {name: "bob", age: "25", note: "says \"hi\""},
+])
+assert_eq(from_csv(csv, {header: false})[0], ["name", "age", "note"])
+assert_eq(from_csv("a\tb\n1\t2\n", {sep: "\t"}), [{a: "1", b: "2"}])
+assert_eq(from_csv("a,b\r\n1,2\r\n"), [{a: "1", b: "2"}])
+assert_eq(from_csv("a,b\n\"multi\nline\",2\n")[0].a, "multi\nline")
+assert_eq(to_csv(rows), csv)
+assert_eq(to_csv([[1, "x"], [2, "y,z"]]), "1,x\n2,\"y,z\"\n")
+assert_eq(to_csv([{a: 1}], {header: false}), "1\n")
+assert_eq(from_csv(to_csv(rows)), rows)
+assert_eq(from_csv(""), [])
+
+# --- encoding and hashing
+assert_eq(base64_encode("user:pass"), "dXNlcjpwYXNz")
+assert_eq(base64_decode("dXNlcjpwYXNz"), "user:pass")
+assert_eq(base64_decode(base64_encode("héllo 😀")), "héllo 😀")
+assert_eq(base64_encode(""), "")
+assert_eq(base64_encode("a"), "YQ==")
+let bad64 = try { base64_decode("!!!") } catch e { e.msg }
+assert(bad64.contains("base64"), bad64)
+assert_eq(sha256("hello"), "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+assert_eq(sha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+assert_eq(url_encode("a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9")
+assert_eq(url_decode("a%20b%26c+d%C3%A9"), "a b&c dé")
+assert_eq(url_decode(url_encode("100% sure? yes/no")), "100% sure? yes/no")
+let id = uuid()
+assert(re_test(id, '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'), id)
+assert(uuid() != id)
+
+# --- time
+let t = now()
+assert(t > 1700000000.0)
+assert_eq(type(t), "float")
+let c0 = clock()
+sleep(0.05)
+let elapsed = clock() - c0
+assert(elapsed >= 0.04 && elapsed < 5, "slept {elapsed}")
+assert(re_test(date(), '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'), date())
+assert_eq(date_utc("%Y-%m-%d %H:%M:%S", 0), "1970-01-01 00:00:00")
+assert_eq(date_utc("%Y-%m-%dT%H:%M:%SZ", 1767225600), "2026-01-01T00:00:00Z")
+assert_eq(date_utc(null, 86400), "1970-01-02T00:00:00Z")
+assert_eq(date_utc("%A %j", 0), "Thursday 001")
+assert_eq(parse_date("2026-01-01T00:00:00Z"), 1767225600.0)
+assert_eq(parse_date("2026-01-01T02:00:00+02:00"), 1767225600.0)
+assert_eq(parse_date("1970-01-02 00:00:00", "%Y-%m-%d %H:%M:%S") - parse_date("1970-01-01 00:00:00", "%Y-%m-%d %H:%M:%S"), 86400.0)
+assert_eq(parse_date("2026-03-02") - parse_date("2026-03-01"), 86400.0)
+assert_eq(date("%Y-%m-%d", parse_date("2026-03-01")), "2026-03-01")
+assert_eq(date("%Y-%m-%d %H:%M:%S", parse_date("2026-03-01 14:05:09")), "2026-03-01 14:05:09")
+let bad_date = try { parse_date("not a date") } catch e { e.msg }
+assert(bad_date.contains("not a date"), bad_date)
+
+assert_eq(human_size(0), "0 B")
+assert_eq(human_size(1023), "1023 B")
+assert_eq(human_size(1536), "1.5 KB")
+assert_eq(human_size(5 * 1024 * 1024), "5.0 MB")
+assert_eq(human_duration(0.25), "250ms")
+assert_eq(human_duration(5), "5.0s")
+assert_eq(human_duration(75), "1m 15s")
+assert_eq(human_duration(3725), "1h 2m")
+assert_eq(human_duration(90000), "1d 1h")
+
+print("ok 07_data")

@@ -1,0 +1,4 @@
+# expect: no function `uper` to call on str
+# expect: did you mean `.upper()`
+let s = "abc"
+print(s.uper())

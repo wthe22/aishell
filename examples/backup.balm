@@ -1,0 +1,53 @@
+#!/usr/bin/env balm
+# Incremental backup: copy only files whose content changed since the last run.
+# A manifest (path -> sha256) in the destination remembers what was copied.
+#
+#   balm examples/backup.balm <source-dir> <dest-dir> [--dry-run] [--exclude '*.log'] [--delete]
+
+let opts = parse_args({dry_run: false, exclude: [], delete: false})
+if len(opts._) != 2 {
+    eprint("usage: backup.balm <source-dir> <dest-dir> [--dry-run] [--exclude PATTERN]... [--delete]")
+    exit(2)
+}
+let [source, dest] = opts._.map(abspath)
+assert(is_dir(source), "source is not a directory: {source}")
+assert(!dest.starts_with(source + "/") && dest != source, "the destination must not be inside the source")
+
+let manifest_path = "{dest}/.backup-manifest.json"
+let previous = if exists(manifest_path) { read_json(manifest_path).files } else { {} }
+
+let files = walk(source, {hidden: true})
+    .map(f => relpath(f, source))
+    .filter(f => !opts.exclude.any(pattern => glob_match(pattern, f) || glob_match(pattern, basename(f))))
+
+let current = {}
+let copied = []
+let started = clock()
+for f in files {
+    let digest = hash_file("{source}/{f}")
+    current[f] = digest
+    if previous.get(f) != digest || !exists("{dest}/{f}") {
+        copied.push(f)
+        if !opts.dry_run { cp("{source}/{f}", "{dest}/{f}") }
+    }
+}
+
+# Files that were backed up before but no longer exist in the source.
+let gone = keys(previous).filter(f => !(f in current))
+if opts.delete && !opts.dry_run {
+    gone.each(f => rm("{dest}/{f}"))
+}
+
+if !opts.dry_run {
+    write_json(manifest_path, {updated: date_utc(), source: source, files: current})
+}
+
+let verb = if opts.dry_run { "would copy" } else { "copied" }
+for f in copied.take(20) { print("  + {f}") }
+if len(copied) > 20 { print("  ... and {len(copied) - 20} more") }
+if opts.delete { for f in gone { print("  - {f}") } }
+let bytes = sum(copied.map(f => stat("{source}/{f}").size))
+print("{verb} {len(copied)} of {len(files)} files ({human_size(bytes)}) in {human_duration(clock() - started)}")
+if !opts.delete && !gone.is_empty() {
+    print("{len(gone)} file(s) no longer exist in the source; pass --delete to remove them from the backup")
+}

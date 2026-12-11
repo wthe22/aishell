@@ -1,0 +1,3 @@
+# expect: disk full
+# exit: 1
+throw {msg: "disk full", code: 28}

@@ -1,0 +1,2 @@
+# Print the arguments as JSON: shows exactly how a command line was split.
+print(to_json(args))

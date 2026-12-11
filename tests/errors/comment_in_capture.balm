@@ -1,0 +1,4 @@
+# expect: unterminated `$(` command
+# expect: this `#` starts a comment
+# exit: 2
+let v = $(git log #123)

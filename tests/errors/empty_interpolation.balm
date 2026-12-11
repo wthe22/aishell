@@ -1,0 +1,4 @@
+# expect: empty `{}` interpolation
+# expect: \{
+# exit: 2
+print("fn main() {}")

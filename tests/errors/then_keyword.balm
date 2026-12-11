@@ -1,0 +1,4 @@
+# expect: expected `{` to start a block, found `then`
+# expect: blocks are always written with braces
+# exit: 2
+if true then print("x")

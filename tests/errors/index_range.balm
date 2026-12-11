@@ -1,0 +1,4 @@
+# expect: index 5 is out of range for a list of length 2
+# expect: get(
+let xs = [1, 2]
+print(xs[5])

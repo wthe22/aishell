@@ -1,0 +1,4 @@
+# expect: found `and`
+# expect: `&&`, `||` and `!`
+# exit: 2
+let ok = true and false

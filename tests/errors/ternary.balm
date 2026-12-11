@@ -1,0 +1,4 @@
+# expect: unexpected character `?`
+# expect: if cond { a } else { b }
+# exit: 2
+let size = 3 > 2 ? "big" : "small"

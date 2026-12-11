@@ -1,0 +1,34 @@
+#!/usr/bin/env balm
+# List TODO / FIXME / HACK comments in a source tree, grouped by file.
+#
+#   balm examples/todo-report.balm [dir] [--tag FIXME] [--json]
+
+let opts = parse_args({tag: [], json: false})
+let dir = opts._.get(0) ?? "."
+let tags = if opts.tag.is_empty() { ["TODO", "FIXME", "HACK"] } else { opts.tag }
+
+# grep() searches recursively, skips hidden and binary files, and returns {file, line, text} records.
+let pattern = '\b(' + tags.map(re_escape).join("|") + ')\b[:\s]*(.*)'
+let hits = grep(pattern, dir).map(h => {
+    let [_, tag, note] = re_find(h.text, pattern)
+    {file: relpath(h.file, dir), line: h.line, tag: tag, note: note.trim().truncate(70)}
+})
+
+if opts.json {
+    print(to_json(hits, 2))
+    exit(0)
+}
+if hits.is_empty() {
+    print("No {tags.join("/")} comments under {dir}.")
+    exit(0)
+}
+
+for file, items in hits.group_by(h => h.file) {
+    print(style(file, "bold"))
+    for h in items {
+        print("  {h.line:>5}  {style(h.tag, "yellow")}  {h.note}")
+    }
+}
+print()
+let per_tag = hits.count_by(h => h.tag)
+print(keys(per_tag).map(t => "{per_tag[t]} {t}").join(", "), "in", len(hits.map(h => h.file).unique()), "files")

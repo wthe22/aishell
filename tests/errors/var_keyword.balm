@@ -1,0 +1,3 @@
+# expect: variables are declared with `let`
+# exit: 2
+var count = 1

@@ -1,0 +1,4 @@
+# expect: no field `nmae`
+# expect: did you mean `name`
+let user = {name: "ann"}
+print(user.nmae)

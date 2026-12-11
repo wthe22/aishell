@@ -1,0 +1,36 @@
+#!/usr/bin/env balm
+# Run many commands in parallel, a few at a time, and report what happened.
+#
+#   balm examples/parallel-jobs.balm [--jobs 4]
+#
+# The "work" here is Balm sleeping for a moment; replace `command_for` with your own command.
+
+let opts = parse_args({jobs: cpu_count().min(4)})
+let tasks = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
+
+fn command_for(task) {
+    # every third task fails, to show how failures are reported
+    let code = if task in ["gamma", "zeta"] { 3 } else { 0 }
+    [exe_path(), "-c", 'sleep(float(args[1])); print("finished " + args[0]); exit(int(args[2]))', task, "0.3", str(code)]
+}
+
+let started = clock()
+let results = []
+
+# chunk() gives batches of at most `jobs` tasks: spawn a batch, wait for it, move on.
+for batch in tasks.chunk(opts.jobs) {
+    let running = batch.map(task => {task: task, proc: spawn(command_for(task), {capture: true}), t0: clock()})
+    for job in running {
+        let r = wait(job.proc)
+        results.push({task: job.task, ok: r.ok, code: r.code, seconds: round(clock() - job.t0, 2), output: r.out})
+        print(if r.ok { style("  ok  ", "green") } else { style(" FAIL ", "red") }, job.task)
+    }
+}
+
+print()
+print(table(results, ["task", "ok", "code", "seconds", "output"]))
+let failed = results.filter(r => !r.ok)
+print("\n{len(results) - len(failed)} succeeded, {len(failed)} failed in {human_duration(clock() - started)} with {opts.jobs} at a time")
+if !failed.is_empty() {
+    exit(1)
+}

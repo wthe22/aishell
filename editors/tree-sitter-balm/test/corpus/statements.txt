@@ -1,0 +1,400 @@
+========================================
+let, assignment, destructuring
+========================================
+
+let x = 1
+x += 2
+let [a, b, ...rest] = [1, 2, 3, 4]
+let {name, port = 80, host: h} = cfg
+r.k = v; xs[0] = v
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (number))
+  (assignment
+    (identifier)
+    (number))
+  (let_statement
+    (list_pattern
+      (identifier)
+      (identifier)
+      (rest_pattern
+        (identifier)))
+    (list
+      (number)
+      (number)
+      (number)
+      (number)))
+  (let_statement
+    (record_pattern
+      (field_pattern
+        (identifier))
+      (field_pattern
+        (identifier)
+        (number))
+      (field_pattern
+        (identifier)
+        (identifier)))
+    (identifier))
+  (assignment
+    (member_expression
+      (identifier)
+      (identifier))
+    (identifier))
+  (assignment
+    (index_expression
+      (identifier)
+      (number))
+    (identifier)))
+
+========================================
+functions and lambdas
+========================================
+
+fn add(a, b = 1, ...more) {
+    if a < 0 { return 0 }
+    a + b + sum(more)
+}
+let double = n => n * 2
+let area = ({w, h}) => w * h
+let pair = ([k, v], pad = 0) => k
+let noop = () => {}
+let f = fn(a) { a }
+xs.map((x, i) => i).filter(x => x > 1)
+
+----------------------------------------
+
+(source_file
+  (function_definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier))
+      (parameter
+        (identifier)
+        (number))
+      (rest_pattern
+        (identifier)))
+    (block
+      (if_expression
+        (binary_expression
+          (identifier)
+          (number))
+        (block
+          (return_expression
+            (number))))
+      (binary_expression
+        (binary_expression
+          (identifier)
+          (identifier))
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier))))))
+  (let_statement
+    (identifier)
+    (lambda
+      (identifier)
+      (binary_expression
+        (identifier)
+        (number))))
+  (let_statement
+    (identifier)
+    (lambda
+      (parameters
+        (parameter
+          (record_pattern
+            (field_pattern
+              (identifier))
+            (field_pattern
+              (identifier)))))
+      (binary_expression
+        (identifier)
+        (identifier))))
+  (let_statement
+    (identifier)
+    (lambda
+      (parameters
+        (parameter
+          (list_pattern
+            (identifier)
+            (identifier)))
+        (parameter
+          (identifier)
+          (number)))
+      (identifier)))
+  (let_statement
+    (identifier)
+    (lambda
+      (parameters)
+      (record)))
+  (let_statement
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (identifier)))
+      (block
+        (identifier))))
+  (call_expression
+    (member_expression
+      (call_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (arguments
+          (lambda
+            (parameters
+              (parameter
+                (identifier))
+              (parameter
+                (identifier)))
+            (identifier))))
+      (identifier))
+    (arguments
+      (lambda
+        (identifier)
+        (binary_expression
+          (identifier)
+          (number))))))
+
+========================================
+parentheses are not always parameters
+========================================
+
+let y = (a + b) * c
+let z = (a)
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (binary_expression
+      (parenthesized_expression
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (identifier)))
+  (let_statement
+    (identifier)
+    (parenthesized_expression
+      (identifier))))
+
+========================================
+control flow
+========================================
+
+let label = if x > 0 { "pos" } else if x < 0 { "neg" } else { "zero" }
+for i, item in list { total += item }
+for [word, n] in pairs { continue }
+while x < 3 { x += 1; break }
+defer rm(tmp)
+defer { n -= 1 }
+let safe = try { int("x") } catch e { -1 } finally { done() }
+let v = try { risky() } ?? throw "missing"
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (if_expression
+      (binary_expression
+        (identifier)
+        (number))
+      (block
+        (string
+          (string_content)))
+      (if_expression
+        (binary_expression
+          (identifier)
+          (number))
+        (block
+          (string
+            (string_content)))
+        (block
+          (string
+            (string_content))))))
+  (for_statement
+    (identifier)
+    (identifier)
+    (identifier)
+    (block
+      (assignment
+        (identifier)
+        (identifier))))
+  (for_statement
+    (list_pattern
+      (identifier)
+      (identifier))
+    (identifier)
+    (block
+      (continue_expression)))
+  (while_statement
+    (binary_expression
+      (identifier)
+      (number))
+    (block
+      (assignment
+        (identifier)
+        (number))
+      (break_expression)))
+  (defer_statement
+    (call_expression
+      (identifier)
+      (arguments
+        (identifier))))
+  (defer_statement
+    (block
+      (assignment
+        (identifier)
+        (number))))
+  (let_statement
+    (identifier)
+    (try_expression
+      (block
+        (call_expression
+          (identifier)
+          (arguments
+            (string
+              (string_content)))))
+      (catch_clause
+        (identifier)
+        (block
+          (unary_expression
+            (number))))
+      (finally_clause
+        (block
+          (call_expression
+            (identifier)
+            (arguments))))))
+  (let_statement
+    (identifier)
+    (binary_expression
+      (try_expression
+        (block
+          (call_expression
+            (identifier)
+            (arguments))))
+      (throw_expression
+        (string
+          (string_content))))))
+
+========================================
+match
+========================================
+
+let kind = match x {
+    0 | 1 => "small"
+    2..10 => "medium", "yes" | "y" => "word"
+    n if n < 0 => "negative"
+    _ => { let y = 1; y }
+}
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (match_expression
+      (identifier)
+      (match_arm
+        (number)
+        (number)
+        (string
+          (string_content)))
+      (match_arm
+        (range_expression
+          (number)
+          (number))
+        (string
+          (string_content)))
+      (match_arm
+        (string
+          (string_content))
+        (string
+          (string_content))
+        (string
+          (string_content)))
+      (match_arm
+        (identifier)
+        (binary_expression
+          (identifier)
+          (number))
+        (string
+          (string_content)))
+      (match_arm
+        (identifier)
+        (block
+          (let_statement
+            (identifier)
+            (number))
+          (identifier))))))
+
+========================================
+records and blocks
+========================================
+
+let r = {
+    name: "x", "my key": 1, [key]: 2,
+    if: 3, 7: "seven",
+    ...other,
+}
+let empty = {}
+let block = { let w = 3; w * 2 }
+let copy = {...r, name: "y"}.name
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (record
+      (pair
+        (identifier)
+        (string
+          (string_content)))
+      (pair
+        (string
+          (string_content))
+        (number))
+      (pair
+        (computed_key
+          (identifier))
+        (number))
+      (pair
+        (identifier)
+        (number))
+      (pair
+        (number)
+        (string
+          (string_content)))
+      (spread
+        (identifier))))
+  (let_statement
+    (identifier)
+    (record))
+  (let_statement
+    (identifier)
+    (block
+      (let_statement
+        (identifier)
+        (number))
+      (binary_expression
+        (identifier)
+        (number))))
+  (let_statement
+    (identifier)
+    (member_expression
+      (record
+        (spread
+          (identifier))
+        (pair
+          (identifier)
+          (string
+            (string_content))))
+      (identifier))))

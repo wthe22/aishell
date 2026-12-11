@@ -1,0 +1,4 @@
+# expect: unterminated `{` interpolation
+# expect: a `{` in a double-quoted string starts an interpolation
+# exit: 2
+write("c.json", "{ this is not JSON")

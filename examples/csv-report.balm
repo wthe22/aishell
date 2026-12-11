@@ -1,0 +1,51 @@
+#!/usr/bin/env balm
+# Turn a CSV of orders into a summary: totals per customer, written as a table, JSON and Markdown.
+#
+#   balm examples/csv-report.balm [orders.csv] [--out report]
+
+let opts = parse_args({out: null})
+
+let csv = if opts._.is_empty() {
+    """
+    order_id,customer,item,quantity,unit_price
+    1001,Ada,keyboard,1,89.90
+    1002,Grace,monitor,2,219.00
+    1003,Ada,"cable, 2m",3,7.50
+    1004,Linus,laptop,1,1299.00
+    1005,Grace,mouse,1,24.99
+    1006,Ada,monitor,1,219.00
+    """
+} else {
+    read(opts._[0])
+}
+
+# from_csv gives records of strings; convert the numeric columns once.
+let orders = from_csv(csv).map(o => {
+    ...o,
+    quantity: int(o.quantity),
+    unit_price: float(o.unit_price),
+    total: int(o.quantity) * float(o.unit_price),
+})
+
+let customers = orders
+    .group_by(o => o.customer)
+    .map((name, os) => {
+        customer: name,
+        orders: len(os),
+        items: sum(os.map(o => o.quantity)),
+        spent: round(sum(os.map(o => o.total)), 2),
+        biggest: os.max_by(o => o.total).item,
+    })
+    .sort(c => -c.spent)
+
+print(table(customers.map(c => {...c, spent: "{c.spent:,.2f}"})))
+print("\nTotal revenue: {sum(orders.map(o => o.total)):,.2f} from {len(orders)} orders")
+
+if opts.out != null {
+    write_json("{opts.out}.json", {generated: date_utc(), customers: customers})
+    write("{opts.out}.csv", to_csv(customers))
+    let md = ["| Customer | Orders | Spent |", "|---|---:|---:|"]
+        + customers.map(c => "| {c.customer} | {c.orders} | {c.spent:,.2f} |")
+    write_lines("{opts.out}.md", md)
+    print("Wrote {opts.out}.json, {opts.out}.csv and {opts.out}.md")
+}

@@ -1,0 +1,3 @@
+# expect: start the line with a dollar sign
+# exit: 2
+git status
