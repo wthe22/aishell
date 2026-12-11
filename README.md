@@ -222,3 +222,7 @@ The tests are mostly Balm scripts: `tests/scripts/*.balm` must pass and each fil
 every `balm` example in this README and in `docs/` is parsed; where its output is shown it is run
 and compared; `# => value` claims are evaluated; and the Balm column of the translation tables is
 syntax-checked.
+
+## License
+
+[MIT](LICENSE): use it, change it, ship it; keep the copyright notice.

@@ -5,6 +5,7 @@ edition = "2021"
 rust-version = "1.87"
 description = "Balm: a scripting shell with real data, strict errors, and commands without quoting pain"
 readme = "README.md"
+license = "MIT"
 keywords = ["shell", "scripting", "language", "interpreter"]
 categories = ["command-line-utilities"]
 

@@ -3,6 +3,7 @@ name = "balm-web"
 version = "0.1.0"
 edition = "2021"
 description = "Balm for the browser: the interpreter as a WebAssembly module for the playground page"
+license = "MIT"
 publish = false
 
 # Build it for WebAssembly only:
