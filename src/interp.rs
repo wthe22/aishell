@@ -106,7 +106,9 @@ impl Scope {
     }
 }
 
-const MAX_DEPTH: usize = 1000;
+/// How deep calls may nest. The native program runs on a thread with a stack sized for this;
+/// in a browser the stack belongs to the JavaScript engine and is much smaller.
+const MAX_DEPTH: usize = if cfg!(target_family = "wasm") { 200 } else { 1000 };
 
 pub struct Interp {
     pub globals: ScopeRef,
@@ -128,7 +130,7 @@ impl Interp {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0x9E3779B97F4A7C15)
-            ^ ((std::process::id() as u64) << 32);
+            ^ ((crate::exec::process_id() as u64) << 32);
         Interp {
             globals,
             regex_cache: HashMap::new(),
@@ -174,7 +176,7 @@ impl Interp {
 
     /// Called at loop iterations and calls: stops for an expired `timeout()` or Ctrl-C in the REPL.
     pub fn check_deadline(&self) -> Res<()> {
-        if crate::repl::take_interrupt() {
+        if crate::shell::take_interrupt() {
             return Err(BalmError::new("interrupted").kind("interrupt").into());
         }
         if self.deadlines.is_empty() {

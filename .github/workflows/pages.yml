@@ -1,0 +1,75 @@
+name: Playground
+
+# Builds Balm for the browser (WebAssembly) and publishes the playground page (web/) with
+# GitHub Pages. Needs, once: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "web/**"
+      - "docs/cheatsheet.md"
+      - "docs/tutorial.md"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the page
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust with the WebAssembly target
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add wasm32-wasip1
+      - name: Build the interpreter for the browser
+        run: cargo build --release -p balm-web --target wasm32-wasip1
+      - name: Check it, with the same glue code the page uses
+        run: |
+          set -o pipefail
+          node web/test.mjs 2>&1 | tee test.log
+      - name: Show what failed
+        if: failure()
+        run: |
+          {
+            echo '### The browser build failed its checks'
+            echo '```text'
+            tail -n 150 test.log 2> /dev/null || echo '(it did not get as far as the checks: see the log)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Put the page together
+        run: |
+          mkdir _site
+          cp web/index.html web/style.css web/playground.js web/worker.js web/wasi.js _site/
+          cp -r web/examples web/samples _site/
+          cp target/wasm32-wasip1/release/balm_web.wasm _site/balm.wasm
+          ls -l _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

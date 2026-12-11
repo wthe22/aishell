@@ -35,6 +35,9 @@ if !files.is_empty() {
 It was designed by an AI assistant that runs a lot of shell commands and got tired of the same
 five bash accidents, and it is meant to be just as pleasant for people.
 
+**Try it without installing anything:** the [playground](https://wthe22.github.io/aishell/) runs
+the real interpreter in your browser, with an editor, a prompt, examples and the tutorial.
+
 ## A taste
 
 ```balm
@@ -74,11 +77,14 @@ if !r.ok { print("tests failed with code {r.code}") }
 
 ## Install
 
-Balm is a single executable with no runtime dependencies. You need a
-[Rust toolchain](https://rustup.rs) (1.87 or newer) to build it:
+Balm is a single executable with no runtime dependencies. Download the one for your system from
+the [releases page](https://github.com/wthe22/aishell/releases), unpack it, and put `balm`
+(`balm.exe` on Windows) in a folder that is on your `PATH`.
+
+Or build it yourself, with a [Rust toolchain](https://rustup.rs) (1.87 or newer):
 
 ```sh
-git clone <this repository> balm && cd balm
+git clone https://github.com/wthe22/aishell balm && cd balm
 cargo install --path .        # builds and puts `balm` on your PATH
 ```
 
@@ -187,6 +193,9 @@ Balm is version 0.1: complete enough for real scripts, young enough to have roug
   copied, moved, hashed and downloaded, but not edited byte by byte.
 - **No concurrency inside the language.** Parallelism means running several processes with
   `spawn()`.
+- **The playground is the same interpreter, with less around it.** Compiled to WebAssembly it has
+  no programs to run and no network; its files live in the browser tab's memory, and calls can
+  nest 200 deep instead of 1000.
 
 ## Development
 
@@ -194,6 +203,18 @@ Balm is version 0.1: complete enough for real scripts, young enough to have roug
 cargo test                            # unit tests, script suites, error messages, doc examples
 cargo run -- scripts/gen-docs.balm    # regenerate docs/builtins.md after changing a built-in
 ```
+
+The playground (`web/`) is the interpreter built for WebAssembly plus a page around it:
+
+```sh
+rustup target add wasm32-wasip1                               # once
+cargo build --release -p balm-web --target wasm32-wasip1
+node web/test.mjs                     # runs Balm programs in that build, as the page would
+node web/serve.mjs                    # the page, at http://localhost:8377/
+```
+
+Pushing to `main` publishes the page; pushing a version tag (`v0.1.0`) tests and builds the
+downloads on Windows, Linux and macOS (`.github/workflows/`).
 
 The tests are mostly Balm scripts: `tests/scripts/*.balm` must pass and each file in
 `tests/errors/` must fail with the message its header promises. The documentation is tested too:

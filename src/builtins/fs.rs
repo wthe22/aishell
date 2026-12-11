@@ -411,7 +411,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 fn temp_name(prefix: &str, suffix: &str) -> PathBuf {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let n = TEMP_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-    std::env::temp_dir().join(format!("{}-{}-{:x}-{}{}", prefix, std::process::id(), nanos as u64, n, suffix))
+    crate::exec::temp_root().join(format!("{}-{}-{:x}-{}{}", prefix, crate::exec::process_id(), nanos as u64, n, suffix))
 }
 
 fn looks_binary(bytes: &[u8]) -> bool {

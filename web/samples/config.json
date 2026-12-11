@@ -1,0 +1,6 @@
+{
+  "name": "demo",
+  "port": 8080,
+  "tags": ["web", "test"],
+  "limits": {"users": 25}
+}

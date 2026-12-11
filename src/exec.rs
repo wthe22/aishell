@@ -86,6 +86,24 @@ fn os_err(what: &str, e: std::io::Error) -> BalmError {
     BalmError::new(format!("{}: {}", what, e)).kind("io")
 }
 
+/// The id of this process. (WebAssembly has no processes: asking for the id there is a panic.)
+pub fn process_id() -> u32 {
+    if cfg!(target_family = "wasm") {
+        1
+    } else {
+        std::process::id()
+    }
+}
+
+/// The directory for temporary files.
+pub fn temp_root() -> PathBuf {
+    if cfg!(target_family = "wasm") {
+        PathBuf::from("/tmp")
+    } else {
+        std::env::temp_dir()
+    }
+}
+
 // ------------------------------------------------------------- resolution
 
 /// Find an executable the way a shell would: PATH search, plus PATHEXT on Windows.
@@ -134,7 +152,13 @@ fn executable_at(base: &Path) -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(windows))]
+/// WebAssembly: there are no programs.
+#[cfg(not(any(windows, unix)))]
+fn executable_at(_base: &Path) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(unix)]
 fn executable_at(base: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let meta = std::fs::metadata(base).ok()?;
@@ -177,6 +201,13 @@ fn not_found_hint(name: &str) -> Option<&'static str> {
 }
 
 pub fn resolve(name: &str) -> Result<PathBuf, BalmError> {
+    if cfg!(target_family = "wasm") {
+        return Err(BalmError::new(format!("cannot run `{}`: there are no programs to run in a browser", name))
+            .kind("command")
+            .with("code", crate::value::Value::Int(127))
+            .with("cmd", crate::value::Value::str(name))
+            .hint("everything else works in the playground (files live in memory); install Balm to run commands"));
+    }
     match which(name) {
         Some(p) => Ok(p),
         None => {
@@ -252,6 +283,10 @@ pub fn timeout_error() -> BalmError {
 
 pub fn run_pipeline(p: Pipeline) -> Result<Outcome, BalmError> {
     let n = p.stages.len();
+    if cfg!(target_family = "wasm") {
+        // nothing can be run there: say so before anything else (pipes, redirections) is set up
+        resolve(&p.stages[0].argv[0])?;
+    }
     let mut children: Vec<Child> = Vec::with_capacity(n);
     let mut prev: Option<std::io::PipeReader> = None;
     let mut out_reader: Option<std::io::PipeReader> = None;

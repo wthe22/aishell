@@ -1,0 +1,263 @@
+/* Balm playground. Colors follow the terminal palette of the interpreter (src/term.rs). */
+
+:root {
+  color-scheme: dark light;
+  --bg: #0f1115;
+  --panel: #171a21;
+  --line: #2a2f3a;
+  --fg: #d7dae0;
+  --muted: #8b93a1;
+  --accent: #4fb3d9;
+  --accent-fg: #06222d;
+  --red: #ff6b6b;      /* 31, 91 */
+  --green: #7fd88f;    /* 32 */
+  --yellow: #e5c07b;   /* 33 */
+  --magenta: #d291ff;  /* 35, 95 */
+  --cyan: #56c8d8;     /* 36 */
+  --gray: #7d8590;     /* 90 */
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f5f7;
+    --panel: #ffffff;
+    --line: #d9dce3;
+    --fg: #1f2328;
+    --muted: #5d6673;
+    --accent: #0b6e99;
+    --accent-fg: #ffffff;
+    --red: #c62828;
+    --green: #1a7f37;
+    --yellow: #8a5a00;
+    --magenta: #8a3ffc;
+    --cyan: #0b7285;
+    --gray: #6b7280;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a { color: var(--accent); }
+
+code, pre, textarea, #args { font-family: var(--mono); }
+
+[hidden] { display: none !important; }
+a[data-repo]:not([hidden]) + .without-link { display: none; }
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 20px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+header h1 { margin: 0; font-size: 20px; }
+header h1 span { font-weight: 400; color: var(--muted); }
+header p { margin: 0; flex: 1 1 320px; color: var(--muted); font-size: 14px; }
+header nav { display: flex; gap: 14px; font-size: 14px; }
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.panel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.bar label { display: flex; align-items: center; gap: 6px; }
+.bar .grow { flex: 1 1 120px; }
+.bar .title { color: var(--fg); font-weight: 600; }
+.bar .hint code { color: var(--cyan); }
+
+select, button, #args {
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+
+#args { flex: 1; min-width: 0; }
+
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---- the editor: a transparent textarea over a colored copy of its text ---- */
+
+.editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  font: 14px/1.5 var(--mono);
+}
+
+.gutter {
+  min-width: 3.2em;
+  overflow: hidden;
+  user-select: none;
+  border-right: 1px solid var(--line);
+  color: var(--gray);
+  text-align: right;
+}
+
+#gutter { padding: 10px 8px 10px 10px; }
+#gutter .bad { color: var(--red); font-weight: 700; }
+#gutter .bad::before { content: "\25CF "; }
+
+.code { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+
+/* the colored copy: as large as its text, moved by the script to follow the scrolling */
+.paint {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  border: 0;
+  font: inherit;
+  white-space: pre;
+  tab-size: 4;
+  pointer-events: none;
+  color: var(--fg);
+}
+
+#paint, #code { padding: 10px 12px; }
+
+#code, #entry {
+  margin: 0;
+  border: 0;
+  font: inherit;
+  white-space: pre;
+  tab-size: 4;
+  resize: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--fg);
+  outline: none;
+}
+
+#code { position: absolute; inset: 0; width: 100%; height: 100%; overflow: auto; }
+
+#code::selection, #entry::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
+
+.status {
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+  min-height: 2.4em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status.bad { color: var(--red); }
+
+/* ---- the shell ---- */
+
+.console {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: scroll; /* always there, so the width that help texts are wrapped to stays true */
+  padding: 10px 12px;
+  font: 14px/1.45 var(--mono);
+  cursor: text;
+}
+
+#output { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#prompt { display: flex; gap: 0.6em; align-items: baseline; }
+#prompt label { color: var(--cyan); font-weight: 700; white-space: pre; }
+#prompt.busy label { color: var(--gray); }
+
+.entry { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+
+#entry { display: block; width: 100%; padding: 0; overflow: hidden; }
+
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  max-height: 5.5em;
+  overflow: auto;
+}
+
+.files button { font-family: var(--mono); font-size: 12px; padding: 2px 8px; }
+
+footer {
+  padding: 8px 16px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+footer code { color: var(--cyan); }
+
+/* ---- terminal colors (the numbers are ANSI codes) ---- */
+
+.c31, .c91 { color: var(--red); }
+.c32, .c92 { color: var(--green); }
+.c33, .c93 { color: var(--yellow); }
+.c34, .c94 { color: var(--accent); }
+.c35, .c95 { color: var(--magenta); }
+.c36, .c96 { color: var(--cyan); }
+.c90, .c37 { color: var(--gray); }
+.b { font-weight: 700; }
+.d { opacity: 0.7; }
+.i { font-style: italic; }
+.u { text-decoration: underline; }
+.rev { background: var(--fg); color: var(--panel); border-radius: 3px; }
+.note { color: var(--gray); }
+.typed { color: var(--cyan); font-weight: 700; }
+
+@media (max-width: 860px) {
+  html, body { height: auto; }
+  main { grid-template-columns: minmax(0, 1fr); }
+  .editor { height: 46vh; flex: none; }
+  .console { height: 52vh; flex: none; }
+}

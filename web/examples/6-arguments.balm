@@ -1,0 +1,14 @@
+# A small command-line tool. Put arguments in the box above the editor, for example
+#     --top 2 --city
+# then try --help, and an option that does not exist.
+
+let opts = parse_args({top: 3, city: false, file: "people.csv"})
+
+let people = from_csv(read(opts.file))
+    .map(p => ({...p, age: int(p.age)}))
+    .sort(p => -p.age)
+    .take(opts.top)
+
+let columns = if opts.city { ["name", "age", "city"] } else { ["name", "age"] }
+print("The {len(people)} oldest in {opts.file}:")
+print(table(people, columns))

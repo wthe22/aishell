@@ -1,0 +1,53 @@
+# Everything fails loudly unless you say otherwise. Saying otherwise is short.
+
+# 1. ask instead of failing
+let port = read_json("config.json")?.server?.port ?? 3000
+print("port: {port}")
+
+# 2. catch, and look at the error: it is a record
+let text = try {
+    read("no-such-file.txt")
+} catch e {
+    print("kind: {e.kind}")
+    print("msg:  {e.msg}")
+    "fallback text"
+}
+print(text)
+
+# 3. raise your own, with whatever fields help the caller
+fn withdraw(balance, amount) {
+    if amount > balance {
+        throw {msg: "insufficient funds", kind: "bank", short_by: amount - balance}
+    }
+    balance - amount
+}
+let left = try { withdraw(100, 250) } catch e {
+    print("{e.msg}: short by {e.short_by}")
+    0
+}
+print("left: {left}")
+
+# 4. clean up no matter what
+fn work() {
+    let tmp = tempdir()
+    defer rm(tmp)                      # runs when the function ends, error or not
+    write("{tmp}/scratch.txt", "data")
+    print("working in a temporary directory holding {len(ls(tmp))} file")
+}
+work()
+
+# 5. strictness catches mistakes early: each of these is an error, not a guess
+let mistakes = [
+    ["text plus a number", () => "5" + 1],
+    ["a number as a condition", () => if 1 { "yes" }],
+    ["an index out of range", () => [1, 2][5]],
+    ["a field that is not there", () => ({a: 1}).b],
+    ["a variable never defined", () => totl + 1],
+]
+for [what, attempt] in mistakes {
+    let kind = try {
+        attempt()
+        "no"
+    } catch e { e.kind }
+    print("{what:<26} -> {kind} error")
+}

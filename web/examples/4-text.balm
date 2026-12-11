@@ -1,0 +1,24 @@
+# Text processing without sed, awk or cut.
+
+let log = """
+    2026-03-01 09:15:02 INFO  server started on port 8080
+    2026-03-01 09:15:07 WARN  disk usage at 91%
+    2026-03-01 09:16:44 ERROR request /api/users failed after 3012 ms
+    2026-03-01 09:17:10 INFO  request /api/items took 48 ms
+    2026-03-01 09:18:31 ERROR request /api/items failed after 5120 ms
+    """
+
+# 'single quotes' are raw strings: ideal for patterns
+let entries = log.lines().map(line => re_groups(line, '(?P<time>\S+ \S+) (?P<level>\w+)\s+(?P<text>.+)'))
+print(entries.map(e => e.level).count_by())
+
+let failed = entries
+    .filter(e => e.level == "ERROR")
+    .map(e => re_find(e.text, '(\S+) failed after (\d+) ms'))
+    .map(m => ({path: m[1], ms: int(m[2])}))
+print(table(failed))
+print("slowest: {max(failed.map(f => f.ms)) / 1000:.1f} s")
+
+print("call 555-0134 or 555-0199".re_find_all('\d{3}-\d{4}'))
+print(re_replace("2026-03-01", '(\d+)-(\d+)-(\d+)', '$3/$2/$1'))
+print("balm".pad_left(10, ".").upper(), "a-b-c".split("-").reverse().join("+"))

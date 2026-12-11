@@ -47,13 +47,17 @@ cargo test                                # everything: unit tests + tests/run.r
 cargo test --test run documentation_examples -- --nocapture
 cargo run -- scripts/gen-docs.balm        # regenerate docs/builtins.md (required after editing any builtin doc)
 cargo check --no-default-features         # build without networking (the `net` feature = ureq)
+cargo build --release -p balm-web --target wasm32-wasip1   # the browser build (once: rustup target add wasm32-wasip1)
+node web/test.mjs                         # run Balm programs in that build, with the page's own glue code
+node web/serve.mjs                        # the playground at http://localhost:8377/ (takes the wasm from target/)
 ```
 
 ## Layout
 
 | Path                    | What                                                                    |
 |-------------------------|-------------------------------------------------------------------------|
-| `src/main.rs`           | CLI: argument handling, run/check, exit codes                           |
+| `src/lib.rs`, `src/main.rs` | the interpreter is a library; the `balm` command is five lines on top of it |
+| `src/cli.rs`            | CLI: argument handling, run/check, exit codes (`run_source` is what the playground calls too) |
 | `src/lexer.rs`          | tokens, strings and `{}` interpolation, command-line words              |
 | `src/parser.rs`, `src/ast.rs` | recursive-descent parser and the AST                              |
 | `src/interp.rs`         | tree-walking evaluator: scopes, calls, patterns, operators, commands    |
@@ -62,7 +66,8 @@ cargo check --no-default-features         # build without networking (the `net` 
 | `src/builtins/*.rs`     | the ~190 built-in functions, registered with `reg!(v, category, name, signature, doc, fn)` |
 | `src/help.rs`           | `balm help`, `cheatsheet`, `tutorial` (embeds `docs/cheatsheet.md` and `docs/tutorial.md`); `Doc::render` styles a text for a terminal |
 | `src/term.rs`           | terminal size, syntax highlighting, Markdown for a terminal, where a screenful ends |
-| `src/repl.rs`           | interactive shell: line sugar, the help words, reading a screen at a time, coloring the typed line |
+| `src/shell.rs`          | what a session does with one entry: line sugar, the help words, echoing values (`Shell::enter`); shared by the terminal and the playground |
+| `src/repl.rs`           | the terminal around it (not built for WebAssembly): line editor, reading a screen at a time, coloring the typed line |
 | `src/error.rs`          | `BalmError` (msg, kind, span, hint), did-you-mean                       |
 | `tests/run.rs`          | integration tests (see below)                                           |
 | `tests/scripts/*.balm`  | assertion suites; each must exit 0                                      |
@@ -71,6 +76,8 @@ cargo check --no-default-features         # build without networking (the `net` 
 | `docs/`                 | tutorial, language, commands, bash-to-balm, cookbook, cheatsheet; `builtins.md` is generated |
 | `examples/*.balm`       | complete scripts                                                        |
 | `editors/`              | syntax highlighting: tree-sitter grammar and the Zed extension (`editors/README.md`) |
+| `web/`                  | the browser playground: `src/lib.rs` (what the WebAssembly module exports), `wasi.js` (files in memory, clock, output), `worker.js`, `playground.js`, `index.html`, `examples/`, `samples/`, `test.mjs`, `serve.mjs` |
+| `.github/workflows/`    | `pages.yml` publishes the playground on a push to main; `release.yml` builds the downloads from a `v*` tag |
 
 ## The documentation is tested
 
@@ -116,9 +123,19 @@ builtins.md):
 - **Never test a destructive guard by attacking a real target.** `rm()`'s refusal of home/root/cwd
   is a pure function (`rm_refusal` in `src/builtins/fs.rs`) with unit tests; scripts only try it
   inside their own temp directory.
+- **The playground runs this interpreter, not a copy.** `web/` builds the library for
+  `wasm32-wasip1`; `cfg!(target_family = "wasm")` marks the few places that differ there (no
+  programs: `exec::resolve` says so; no terminal or line editor; `exec::process_id`/`temp_root`
+  because the std calls panic; call depth 200, since the stack is the browser's; `os()` is
+  `"wasi"`). New code that touches the system must pass `node web/test.mjs` too. The page's
+  examples (`web/examples`) are also run natively by `playground_examples`; `test.mjs` fails when
+  the lists in `playground.js`/`worker.js` and the directories disagree.
 - Cross-platform: results use `/` in paths; `cfg(unix)` code is type-checked with
   `cargo check --target x86_64-linux-android --no-default-features` but has only ever been *run*
   on Windows.
+- **Releases are built by CI, never by hand.** Set `version` in Cargo.toml, commit, then
+  `git tag v<version>` and push the tag: `release.yml` tests on Windows, Linux and macOS and
+  attaches a program for each system whose tests passed. Never upload a locally built binary.
 - **Git:** commit or push only when asked. Never commit a compiled binary (`.gitignore` covers
   `target/`, `*.exe`, `*.wasm`): Rust embeds the build machine's paths, user name included, in it.
   `editors/zed/setup.balm` writes three ignored, machine-specific things under `editors/zed/`:

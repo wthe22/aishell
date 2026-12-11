@@ -1,0 +1,23 @@
+# Files live in memory here. notes.txt, people.csv and config.json are waiting in the
+# current directory, and whatever you write stays until you reload the page.
+
+print(ls("."))
+
+let todo = read_lines("notes.txt").filter(line => line.starts_with("TODO"))
+print("{len(todo)} things to do:")
+for i, line in todo {
+    print("  {i + 1}. {line.strip_prefix("TODO: ")}")
+}
+
+# write a report, then find it again
+write("out/report.txt", todo.join("\n") + "\n")
+append("out/report.txt", "written {date("%Y-%m-%d %H:%M")}\n")
+
+for path in glob("**/*.txt") {
+    print("{path:<16} {human_size(stat(path).size):>8}")
+}
+
+# search inside files
+for hit in grep("Ada", ".") {
+    print("{hit.file}:{hit.line}: {hit.text}")
+}

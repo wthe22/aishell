@@ -1,0 +1,15 @@
+[package]
+name = "balm-web"
+version = "0.1.0"
+edition = "2021"
+description = "Balm for the browser: the interpreter as a WebAssembly module for the playground page"
+publish = false
+
+# Build it for WebAssembly only:
+#   cargo build --release -p balm-web --target wasm32-wasip1
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+balm = { path = "..", default-features = false }

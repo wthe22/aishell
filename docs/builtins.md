@@ -1839,7 +1839,7 @@ if which("docker") == null { throw "docker is required" }
 os() -> str
 ```
 
-The operating system: "windows", "linux" or "macos".  
+The operating system: "windows", "linux" or "macos" (and "wasi" in the browser playground).  
 
 ```balm
 let exe = if os() == "windows" { "app.exe" } else { "app" }

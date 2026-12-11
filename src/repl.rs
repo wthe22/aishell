@@ -1,25 +1,13 @@
-//! Interactive shell.
+//! Interactive shell in a terminal: reads lines with editing and history, shows long help texts a
+//! screen at a time. What a typed line means is decided in src/shell.rs.
 
 use crate::builtins;
-use crate::error::{add_source, BalmError, Ctl};
-use crate::exec;
 use crate::help;
-use crate::interp::{Interp, Scope};
-use crate::lexer::KEYWORDS;
-use crate::parser::parse_program;
+use crate::interp::Scope;
+use crate::shell::{self, color, Shell, Step, HANDLER_INSTALLED, INTERRUPTED};
 use crate::term;
-use crate::value::Value;
 use std::io::{IsTerminal, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// Set by Ctrl-C while the interactive shell is evaluating something.
-pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-static HANDLER_INSTALLED: AtomicBool = AtomicBool::new(false);
-
-/// True (once) if Ctrl-C was pressed since the last check. Only active in the interactive shell.
-pub fn take_interrupt() -> bool {
-    HANDLER_INSTALLED.load(Ordering::Relaxed) && INTERRUPTED.swap(false, Ordering::SeqCst)
-}
+use std::sync::atomic::Ordering;
 
 #[cfg(windows)]
 mod sig {
@@ -60,66 +48,11 @@ mod sig {
     }
 }
 
-fn is_incomplete(e: &BalmError) -> bool {
-    e.extra.iter().any(|(k, v)| k == "incomplete" && matches!(v, Value::Bool(true)))
-}
-
-/// What the interactive shell does with a line before it is evaluated as Balm code.
-enum Sugar {
-    /// Evaluate the line as written.
-    Plain,
-    /// Evaluate this code instead.
-    Code(String),
-    /// Evaluate nothing; show this message.
-    Message(String),
-    /// Evaluate nothing; show the help of this function.
-    Help(String),
-}
-
-/// Words the shell answers itself, before anything is evaluated as Balm code.
-enum Meta {
-    Exit,
-    Help(String),
-    Cheatsheet(String),
-    Tutorial(String),
-}
-
-/// `exit`, `help split`, `cheatsheet gotchas`, `tutorial 3`. The command-line spellings of the
-/// help words mean the same here (`balm cheatsheet`, `$ balm help split`), because that is how
-/// the documentation writes them. A variable of the user's with one of these names wins.
-fn meta(it: &Interp, line: &str) -> Option<Meta> {
-    let mut text = line.trim();
-    let sigil = text.strip_prefix('$').map(str::trim_start);
-    let first = |t: &str| t.split_whitespace().next().unwrap_or("").to_string();
-    match sigil.unwrap_or(text).strip_prefix("balm").filter(|rest| rest.starts_with(char::is_whitespace)) {
-        Some(rest) if ["help", "cheatsheet", "tutorial"].contains(&first(rest).as_str()) => text = rest.trim_start(),
-        Some(_) => return None,
-        None if sigil.is_some() => return None,
-        None => {}
-    }
-    let word = first(text);
-    let rest = text[word.len()..].trim();
-    if rest.starts_with(['=', '(', '.', '[']) || Scope::lookup(&it.globals, &word).is_some() {
-        return None;
-    }
-    match word.as_str() {
-        "exit" | "quit" if rest.is_empty() => Some(Meta::Exit),
-        "help" => Some(Meta::Help(rest.to_string())),
-        "cheatsheet" => Some(Meta::Cheatsheet(rest.to_string())),
-        "tutorial" => Some(Meta::Tutorial(rest.to_string())),
-        _ => None,
-    }
-}
-
 /// A text too long for the screen, being read one screen at a time: Enter on an empty line shows
 /// the next screen. There is no separate "pager mode", so code can be tried between screens.
 struct Reading {
     lines: Vec<String>,
     next: usize,
-}
-
-fn color() -> bool {
-    builtins::core::use_color(std::io::stdout().is_terminal())
 }
 
 /// Rows and columns of a screenful, or None to show texts whole.
@@ -187,13 +120,7 @@ impl rustyline::highlight::Highlighter for Colors {
         if !self.on || line.trim().is_empty() {
             return std::borrow::Cow::Borrowed(line);
         }
-        // a line for the shell itself (`help split`, `cd src`): the word stands out, the rest is not code
-        let start = line.len() - line.trim_start().len();
-        let end = line[start..].find(char::is_whitespace).map(|n| start + n).unwrap_or(line.len());
-        if ["help", "cheatsheet", "tutorial", "cd", "exit", "quit"].contains(&&line[start..end]) && !line[end..].trim_start().starts_with(['=', '(', '.', '[']) {
-            return std::borrow::Cow::Owned(format!("{}{}{}", &line[..start], term::paint(term::CODE, &line[start..end]), &line[end..]));
-        }
-        std::borrow::Cow::Owned(term::highlight(line))
+        std::borrow::Cow::Owned(shell::highlight_input(line))
     }
 
     fn highlight_prompt<'b, 's: 'b, 'p: 'b>(&'s self, prompt: &'p str, _default: bool) -> std::borrow::Cow<'b, str> {
@@ -218,94 +145,8 @@ impl rustyline::hint::Hinter for Colors {
 impl rustyline::validate::Validator for Colors {}
 impl rustyline::Helper for Colors {}
 
-/// Echo the value of what was typed, in Balm notation.
-fn echo(v: &Value) {
-    if !v.is_null() {
-        let text = v.pretty(100);
-        println!("{}", if color() { term::highlight(&text) } else { text });
-    }
-}
-
-/// Functions that make sense when typed alone at the prompt: `ls`, `cwd`, `date`.
-const BARE_CALLS: &[&str] = &[
-    "ls", "cwd", "home", "now", "date", "date_utc", "os", "arch", "cpu_count", "pid", "uuid", "exe_path", "script_dir",
-    "clock", "random", "walk",
-];
-
-/// Interactive conveniences. Scripts never get this treatment.
-/// - `cd dir`
-/// - a first word that is not a Balm name but is a program: run it (`git status`)
-/// - a function name alone: call it if it needs no arguments (`ls`), otherwise show its help
-/// - a function name followed by shell-style words (`ls -la`, `rm old.txt`): run the program of that name
-fn sugar(it: &Interp, line: &str) -> Sugar {
-    let trimmed = line.trim();
-    if trimmed.contains('\n') {
-        return Sugar::Plain;
-    }
-    let word_end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
-    let (word, rest) = (&trimmed[..word_end], trimmed[word_end..].trim_start());
-    if word == "cd" {
-        if rest.starts_with('(') {
-            return Sugar::Plain;
-        }
-        let target = if rest.is_empty() { "~" } else { rest };
-        let target = target.trim_matches(|c| c == '"' || c == '\'');
-        return Sugar::Code(format!("cd({})", Value::str(target).repr()));
-    }
-    if word.is_empty() || rest.starts_with('=') || rest.starts_with('(') {
-        return Sugar::Plain;
-    }
-    let plain = word.chars().all(|c| c.is_alphanumeric() || "_-./\\:~+".contains(c));
-    if !plain || KEYWORDS.contains(&word) || word == "env" || word == "args" {
-        return Sugar::Plain;
-    }
-    if Scope::lookup(&it.globals, word).is_some() {
-        return Sugar::Plain;
-    }
-    if let Some(function) = builtins::lookup(word) {
-        if rest.is_empty() {
-            return if BARE_CALLS.contains(&word) { Sugar::Code(format!("{}()", word)) } else { Sugar::Help(word.to_string()) };
-        }
-        if exec::which(word).is_some() {
-            return Sugar::Code(format!("$ {}", trimmed));
-        }
-        return Sugar::Message(format!(
-            "`{word}` is a Balm function, and no program named `{word}` was found to run instead.\n  call it with parentheses:  {}\n  details:  help {word}",
-            function.sig
-        ));
-    }
-    let looks_like_path = word.contains('/') || word.contains('\\');
-    if !looks_like_path && !word.chars().next().map(|c| c.is_alphanumeric() || c == '_').unwrap_or(false) {
-        return Sugar::Plain;
-    }
-    if exec::which(word).is_none() {
-        return Sugar::Plain;
-    }
-    Sugar::Code(format!("$ {}", trimmed))
-}
-
-fn report(e: &BalmError) {
-    eprint!("{}", e.render(builtins::core::use_color(std::io::stderr().is_terminal())));
-}
-
-fn eval(it: &mut Interp, name: &str, text: &str) -> Result<(), BalmError> {
-    let (id, src) = add_source(name, text);
-    let stmts = parse_program(&src, id)?;
-    INTERRUPTED.store(false, Ordering::SeqCst);
-    match it.run(&stmts) {
-        Ok(v) | Err(Ctl::Return(v)) => echo(&v),
-        Err(Ctl::Err(e)) => report(&e),
-        Err(Ctl::Exit(code)) => {
-            let _ = it.finish();
-            std::process::exit(code);
-        }
-        Err(Ctl::Break) | Err(Ctl::Continue) => eprintln!("error: `break` and `continue` can only be used inside a loop"),
-    }
-    Ok(())
-}
-
 pub fn run() -> i32 {
-    let mut it = Interp::new(vec![]);
+    let mut shell = Shell::new();
     let mut rl = match rustyline::Editor::<Colors, rustyline::history::DefaultHistory>::new() {
         Ok(rl) => rl,
         Err(e) => {
@@ -324,85 +165,44 @@ pub fn run() -> i32 {
     }
     sig::install();
     HANDLER_INSTALLED.store(true, Ordering::Relaxed);
-    help::set_interactive(true);
     rl.set_helper(Some(Colors { on: color() }));
-    let banner = format!(
-        "Balm {} | new here? type `tutorial` | `help` shows the rest | `exit` to quit",
-        env!("CARGO_PKG_VERSION")
-    );
-    println!("{}", term::prose(&banner, color(), false));
+    println!("{}", Shell::banner());
     let mut buffer = String::new();
     let mut reading: Option<Reading> = None;
-    let mut n = 0usize;
+    let mut code = 0;
     loop {
         let prompt = if buffer.is_empty() { "balm> " } else { "  ... " };
         match rl.readline(prompt) {
             Ok(line) => {
-                if buffer.is_empty() {
+                let continuing = !buffer.is_empty();
+                if !continuing {
                     let typed = line.trim();
                     if typed.is_empty() {
                         next_screen(&mut reading);
                         continue;
                     }
-                    if typed == "q" && Scope::lookup(&it.globals, "q").is_none() {
+                    if typed == "q" && Scope::lookup(&shell.it.globals, "q").is_none() {
                         // stop reading; with nothing being read, say so instead of "undefined variable `q`"
                         if reading.take().is_none() {
                             eprintln!("nothing is being read (to leave the shell: exit)");
                         }
                         continue;
                     }
-                    let found = match meta(&it, typed) {
-                        Some(Meta::Exit) => break,
-                        Some(Meta::Help(topic)) => Some(help::find(Some(&topic))),
-                        Some(Meta::Cheatsheet(section)) => Some(help::cheatsheet(Some(&section))),
-                        Some(Meta::Tutorial(chapter)) => Some(help::tutorial(Some(&chapter))),
-                        None => None,
-                    };
-                    if let Some(found) = found {
-                        let _ = rl.add_history_entry(typed);
-                        match found {
-                            Ok(doc) => show(&mut reading, &doc),
-                            Err(not_found) => eprintln!("{}", not_found),
-                        }
-                        continue;
-                    }
                 }
-                let continuing = !buffer.is_empty();
                 buffer.push_str(&line);
                 buffer.push('\n');
-                let text = match if continuing { Sugar::Plain } else { sugar(&it, &buffer) } {
-                    Sugar::Plain => buffer.clone(),
-                    Sugar::Code(code) => code,
-                    Sugar::Message(message) => {
-                        eprintln!("{}", message);
-                        let _ = rl.add_history_entry(buffer.trim_end());
-                        buffer.clear();
-                        continue;
-                    }
-                    Sugar::Help(name) => {
-                        match help::find(Some(&name)) {
-                            Ok(doc) => show(&mut reading, &doc),
-                            Err(not_found) => eprintln!("{}", not_found),
-                        }
-                        let _ = rl.add_history_entry(buffer.trim_end());
-                        buffer.clear();
-                        continue;
-                    }
-                };
-                n += 1;
-                match eval(&mut it, &format!("<repl:{}>", n), &text) {
-                    Ok(()) => {
-                        let _ = rl.add_history_entry(buffer.trim_end());
-                        buffer.clear();
-                    }
+                match shell.enter(&buffer, continuing, line.trim().is_empty()) {
                     // an unfinished block or string: keep reading, unless the user gives up with an empty line
-                    Err(e) if is_incomplete(&e) && !line.trim().is_empty() => {}
-                    Err(e) => {
-                        report(&e);
-                        let _ = rl.add_history_entry(buffer.trim_end());
-                        buffer.clear();
+                    Step::More => continue,
+                    Step::Done => {}
+                    Step::Show(doc) => show(&mut reading, &doc),
+                    Step::Exit(exit_code) => {
+                        code = exit_code;
+                        break;
                     }
                 }
+                let _ = rl.add_history_entry(buffer.trim_end());
+                buffer.clear();
             }
             Err(rustyline::error::ReadlineError::Interrupted) => {
                 buffer.clear();
@@ -417,8 +217,6 @@ pub fn run() -> i32 {
     if keep_history {
         let _ = rl.save_history(&history);
     }
-    if let Err(Ctl::Err(e)) = it.finish() {
-        report(&e);
-    }
-    0
+    shell.finish();
+    code
 }

@@ -8,9 +8,19 @@ readme = "README.md"
 keywords = ["shell", "scripting", "language", "interpreter"]
 categories = ["command-line-utilities"]
 
+# The interpreter is a library (src/lib.rs); the `balm` command and the browser playground
+# (web/, built for WebAssembly only) are two programs on top of it.
+[lib]
+name = "balm"
+path = "src/lib.rs"
+
 [[bin]]
 name = "balm"
 path = "src/main.rs"
+
+[workspace]
+members = [".", "web"]
+default-members = ["."]
 
 [features]
 default = ["net"]
@@ -21,8 +31,11 @@ net = ["dep:ureq"]
 indexmap = "2"
 regex = "1"
 ureq = { version = "2", optional = true }
-rustyline = "14"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+# The interactive shell's line editor. A browser has no terminal to edit lines in.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+rustyline = "14"
 
 [profile.release]
 opt-level = 3

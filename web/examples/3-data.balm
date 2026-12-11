@@ -1,0 +1,22 @@
+# CSV and JSON are built in. The fields of a CSV file are text: convert what you compute with.
+
+let people = from_csv(read("people.csv")).map(p => ({...p, age: int(p.age)}))
+print(table(people))
+
+let older = people.filter(p => p.age > 30).sort(p => -p.age)
+print("\nOver 30, oldest first: {older.map(p => p.name).join(", ")}")
+print("Average age: {avg(people.map(p => p.age)):.1f}")
+
+# group and reshape
+for letter, group in people.group_by(p => p.city[0]) {
+    print("{letter}: {group.map(p => p.city).join(", ")}")
+}
+
+# JSON in, JSON out
+let config = read_json("config.json")
+config.port = config.port + 1
+config.tags.push("edited")
+print(to_json(config, 2))
+
+# ?. and ?? instead of a crash when something is not there
+print(config?.limits?.admins ?? "no limit on admins")

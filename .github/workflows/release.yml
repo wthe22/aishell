@@ -1,0 +1,123 @@
+name: Release
+
+# Pushing a tag like v0.1.0 builds Balm for Windows, Linux and macOS and publishes the programs
+# as a GitHub release. Each one is tested on its own system first: a system whose tests fail
+# gets no download, and the release stays a draft (visible to the owner only) until at least one
+# program is in it. Programs are only ever built here, never uploaded from somebody's computer
+# (a Rust program contains the paths of the machine that built it).
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  release:
+    name: Prepare the release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must be the version in Cargo.toml
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but Cargo.toml says version $version"
+            exit 1
+          fi
+      - name: Create it as a draft
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            exit 0
+          fi
+          playground="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+          cat > notes.md <<NOTES
+          Balm is a scripting language and shell: it runs commands like a shell and computes like a real language, with errors that say what went wrong.
+
+          **Install:** download the file for your system below, unpack it, and put \`balm\` (on Windows \`balm.exe\`) in a folder that is on your \`PATH\`.
+
+          | Then type | to |
+          |---|---|
+          | \`balm\` | start the interactive shell (type \`tutorial\` there) |
+          | \`balm script.balm\` | run a script |
+          | \`balm cheatsheet\` | see the whole language on one page |
+
+          Nothing to install: the [playground]($playground) runs Balm in your browser.
+
+          The programs are not signed. Windows may ask once before starting an unknown program (More info > Run anyway); on macOS run \`xattr -d com.apple.quarantine balm\` once after unpacking.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Balm ${GITHUB_REF_NAME#v}" --notes-file notes.md
+
+  build:
+    name: ${{ matrix.name }}
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x86_64 }
+          - { os: ubuntu-latest, name: linux-x86_64 }
+          - { os: macos-latest, name: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Test
+        run: |
+          set -o pipefail
+          cargo test --release 2>&1 | tee test.log
+      - name: Show what failed
+        if: failure()
+        run: |
+          {
+            echo '### Tests failed on ${{ matrix.name }}: no download for this system'
+            echo '```text'
+            tail -n 200 test.log 2> /dev/null || echo '(it did not get as far as the tests: see the log)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Package
+        run: |
+          cargo build --release
+          dir="balm-${GITHUB_REF_NAME#v}-${{ matrix.name }}"
+          mkdir "$dir"
+          cp README.md "$dir/"
+          if [ -f LICENSE ]; then cp LICENSE "$dir/"; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp target/release/balm.exe "$dir/"
+            7z a -tzip "$dir.zip" "$dir" > /dev/null
+            echo "asset=$dir.zip" >> "$GITHUB_ENV"
+          else
+            cp target/release/balm "$dir/"
+            tar czf "$dir.tar.gz" "$dir"
+            echo "asset=$dir.tar.gz" >> "$GITHUB_ENV"
+          fi
+      - name: Add it to the release
+        run: gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
+
+  publish:
+    name: Publish the release
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish it if there is something to download
+        run: |
+          count=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets | length')
+          echo "programs in the release: $count"
+          if [ "$count" -gt 0 ]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          else
+            echo "::error::no program passed its tests: the release stays a draft"
+            exit 1
+          fi

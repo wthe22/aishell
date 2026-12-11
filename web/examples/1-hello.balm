@@ -1,0 +1,21 @@
+# Welcome! Press Run (or Ctrl+Enter). Change anything and run it again.
+
+let name = "world"
+print("Hello, {name}!")                 # {expr} inside "double quotes" is evaluated
+
+# real numbers, lists and records, as in Python or JavaScript
+let prices = [4.5, 12, 7.25]
+print("{len(prices)} items, total {sum(prices):.2f}, most expensive {max(prices)}")
+
+let user = {name: "Ada", langs: ["balm", "rust"], admin: true}
+print("{user.name} knows {user.langs.join(" and ")}")
+
+# functions; every function can also be called as a method
+fn shout(text) { text.upper() + "!" }
+print(shout("quiet"), "still quiet".shout())
+
+# no silent surprises: a typo is an error, not an empty string
+let greeting = try { "Hello, {nmae}!" } catch e { "caught a {e.kind} error: {e.msg}" }
+print(greeting)
+
+# Next: pick another example above, or type `tutorial` at the prompt on the right.

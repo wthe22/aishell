@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Balm playground</title>
+<meta name="description" content="Try the Balm scripting language in your browser: an editor, a prompt, the built-in tutorial.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Balm <span>playground</span></h1>
+  <p>A scripting language that runs commands like a shell and computes like Python. This is the real interpreter, running in your browser.</p>
+  <nav>
+    <a data-repo="#readme" hidden>About</a>
+    <a data-repo="/blob/main/docs/tutorial.md" hidden>Tutorial</a>
+    <a data-repo="/releases" hidden>Download</a>
+    <a data-repo="" hidden>Source</a>
+  </nav>
+</header>
+
+<main>
+  <section class="panel" id="editor-panel" aria-label="Program">
+    <div class="bar">
+      <label>Example
+        <select id="examples"></select>
+      </label>
+      <button id="revert" title="Put this example back as it was" disabled>Revert</button>
+      <label class="grow">Arguments
+        <input id="args" type="text" spellcheck="false" autocomplete="off" placeholder="none (try --help with the last example)">
+      </label>
+      <button id="run" class="primary" title="Run the program (Ctrl+Enter)">Run</button>
+      <button id="stop" title="Stop the running program" disabled>Stop</button>
+    </div>
+    <div class="editor">
+      <div class="gutter" aria-hidden="true"><div id="gutter"></div></div>
+      <div class="code">
+        <pre class="paint" id="paint" aria-hidden="true"></pre>
+        <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Balm program"></textarea>
+      </div>
+    </div>
+    <div class="status" id="status" role="status"></div>
+  </section>
+
+  <section class="panel" id="shell-panel" aria-label="Shell">
+    <div class="bar">
+      <span class="title">Shell</span>
+      <span class="hint">type <code>tutorial</code>, <code>help</code>, or any Balm code</span>
+      <span class="grow"></span>
+      <button id="clear" title="Clear what is shown (Ctrl+L)">Clear</button>
+      <button id="reset" title="Start over: forget variables and restore the files">Reset</button>
+    </div>
+    <div class="console" id="console">
+      <pre id="output" aria-live="polite"></pre>
+      <form id="prompt" autocomplete="off">
+        <label for="entry" id="prompt-label">balm&gt;</label>
+        <div class="entry">
+          <pre class="paint" id="entry-paint" aria-hidden="true"></pre>
+          <textarea id="entry" rows="1" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Shell input"></textarea>
+        </div>
+      </form>
+    </div>
+    <div class="files" id="files" aria-label="Files in the working directory"></div>
+  </section>
+</main>
+
+<footer>
+  Everything stays in this tab: files live in memory and are gone when you reload.
+  Programs (<code>$ git status</code>) and the network cannot be used here; for those, <a data-repo="/releases" hidden>install Balm</a><span class="without-link">install Balm</span>.
+</footer>
+
+<script type="module" src="playground.js"></script>
+</body>
+</html>

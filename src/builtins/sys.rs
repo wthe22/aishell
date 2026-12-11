@@ -382,7 +382,7 @@ pub fn register(v: &mut Vec<Builtin>) {
         if a.has(0) {
             Ok(Value::Int(proc_arg(a, 0)?.borrow().pid as i64))
         } else {
-            Ok(Value::Int(std::process::id() as i64))
+            Ok(Value::Int(exec::process_id() as i64))
         }
     });
     reg!(v, "process", "which", "which(name) -> str | null",
@@ -396,9 +396,9 @@ pub fn register(v: &mut Vec<Builtin>) {
         });
 
     // ----------------------------------------------------------- system
-    reg!(v, "system", "os", "os() -> str", "The operating system: \"windows\", \"linux\" or \"macos\".\n  let exe = if os() == \"windows\" { \"app.exe\" } else { \"app\" }", |_it, a| {
+    reg!(v, "system", "os", "os() -> str", "The operating system: \"windows\", \"linux\" or \"macos\" (and \"wasi\" in the browser playground).\n  let exe = if os() == \"windows\" { \"app.exe\" } else { \"app\" }", |_it, a| {
         a.arity(0, 0)?;
-        Ok(Value::str(std::env::consts::OS))
+        Ok(Value::str(if cfg!(target_family = "wasm") { "wasi" } else { std::env::consts::OS }))
     });
     reg!(v, "system", "arch", "arch() -> str", "The CPU architecture, e.g. \"x86_64\" or \"aarch64\".", |_it, a| {
         a.arity(0, 0)?;

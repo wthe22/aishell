@@ -40,6 +40,47 @@ fn passing_scripts() {
     assert!(failures.is_empty(), "{} of {} scripts failed:\n{}", failures.len(), files.len(), failures.join("\n"));
 }
 
+/// The examples of the browser playground (web/examples) are ordinary Balm programs: each must
+/// run, next to the sample files the page provides (web/samples), with the normal interpreter.
+#[test]
+fn playground_examples() {
+    let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+    let work = std::env::temp_dir().join(format!("balm-playground-{}", std::process::id()));
+    let mut examples: Vec<PathBuf> = std::fs::read_dir(web.join("examples"))
+        .expect("cannot read web/examples")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().map(|e| e == "balm").unwrap_or(false))
+        .collect();
+    examples.sort();
+    assert!(!examples.is_empty(), "no playground examples found");
+    let mut failures = Vec::new();
+    for example in &examples {
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).unwrap();
+        for sample in std::fs::read_dir(web.join("samples")).expect("cannot read web/samples").filter_map(|e| e.ok()) {
+            std::fs::copy(sample.path(), work.join(sample.file_name())).unwrap();
+        }
+        let out = Command::new(balm())
+            .arg(example)
+            .current_dir(&work)
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("failed to start balm");
+        if !out.status.success() || out.stdout.is_empty() || !out.stderr.is_empty() {
+            failures.push(format!(
+                "--- {} (exit {:?})\n{}{}",
+                example.display(),
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(failures.is_empty(), "{} of {} examples failed:\n{}", failures.len(), examples.len(), failures.join("\n"));
+}
+
 #[test]
 fn error_messages() {
     let mut failures = Vec::new();
