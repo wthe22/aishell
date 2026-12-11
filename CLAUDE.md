@@ -77,7 +77,7 @@ node web/serve.mjs                        # the playground at http://localhost:8
 | `examples/*.balm`       | complete scripts                                                        |
 | `editors/`              | syntax highlighting: tree-sitter grammar and the Zed extension (`editors/README.md`) |
 | `web/`                  | the browser playground: `src/lib.rs` (what the WebAssembly module exports), `wasi.js` (files in memory, clock, output), `worker.js`, `playground.js`, `index.html`, `examples/`, `samples/`, `test.mjs`, `serve.mjs` |
-| `.github/workflows/`    | `pages.yml` publishes the playground on a push to main; `release.yml` builds the downloads from a `v*` tag |
+| `.github/workflows/`    | `ci.yml` runs the tests on Windows, Linux and macOS; `pages.yml` publishes the playground on a push to main; `release.yml` builds the downloads from a `v*` tag |
 
 ## The documentation is tested
 

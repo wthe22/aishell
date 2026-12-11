@@ -1,0 +1,42 @@
+name: Tests
+
+# The whole test suite on Windows, Linux and macOS, for every push to main and pull request.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Test
+        run: |
+          set -o pipefail
+          cargo test 2>&1 | tee test.log
+      - name: Show what failed
+        if: failure()
+        run: |
+          {
+            echo '### Tests failed on ${{ matrix.os }}'
+            echo '```text'
+            tail -n 200 test.log 2> /dev/null || echo '(it did not get as far as the tests: see the log)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
