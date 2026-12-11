@@ -130,9 +130,13 @@ builtins.md):
   `"wasi"`). New code that touches the system must pass `node web/test.mjs` too. The page's
   examples (`web/examples`) are also run natively by `playground_examples`; `test.mjs` fails when
   the lists in `playground.js`/`worker.js` and the directories disagree.
-- Cross-platform: results use `/` in paths; `cfg(unix)` code is type-checked with
-  `cargo check --target x86_64-linux-android --no-default-features` but has only ever been *run*
-  on Windows.
+- Cross-platform: results use `/` in paths. `ci.yml` runs the suite on Windows, Linux and macOS
+  for every push; on this machine only Windows exists, where
+  `cargo check --target x86_64-linux-android --no-default-features` at least type-checks the
+  `cfg(unix)` code. The first runs on the other two (2026-12-12) found what only a real system
+  shows: drive-letter rules applied outside Windows, and macOS's `/usr/bin/cd`. Reading a CI log
+  needs a GitHub sign-in, so the workflows copy the end of a failed test log into annotations,
+  which are public (`api.github.com/repos/<owner>/<repo>/check-runs/<job id>/annotations`).
 - **Releases are built by CI, never by hand.** Set `version` in Cargo.toml, commit, then
   `git tag v<version>` and push the tag: `release.yml` tests on Windows, Linux and macOS and
   attaches a program for each system whose tests passed. Never upload a locally built binary.

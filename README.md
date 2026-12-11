@@ -179,8 +179,9 @@ Balm itself, [CLAUDE.md](CLAUDE.md) has the map of the repository.
 
 Balm is version 0.1: complete enough for real scripts, young enough to have rough edges.
 
-- **Tested on Windows 11 only.** The whole test suite (`cargo test`) passes there. The Linux and
-  macOS code paths are written and type-check, but have not been run; expect small fixes.
+- **Developed on Windows.** The whole test suite runs on Windows, Linux and macOS for every
+  change, but day-to-day use has so far happened on Windows 11 only; on the other two, expect the
+  occasional rough edge.
 - **A tree-walking interpreter.** Startup takes about 15 ms. Loops run roughly three million
   simple iterations per second, several times slower than Python; the heavy lifting (regex, sorting,
   file walking, JSON) happens in compiled built-ins and is fast.
@@ -213,8 +214,8 @@ node web/test.mjs                     # runs Balm programs in that build, as the
 node web/serve.mjs                    # the page, at http://localhost:8377/
 ```
 
-Pushing to `main` publishes the page; pushing a version tag (`v0.1.0`) tests and builds the
-downloads on Windows, Linux and macOS (`.github/workflows/`).
+Every push to `main` runs the tests on Windows, Linux and macOS and publishes the page; pushing
+a version tag (`v0.1.1`) tests and builds the downloads on all three (`.github/workflows/`).
 
 The tests are mostly Balm scripts: `tests/scripts/*.balm` must pass and each file in
 `tests/errors/` must fail with the message its header promises. The documentation is tested too:
