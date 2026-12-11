@@ -224,6 +224,25 @@ assert(clock() - t1 < 1.5, "4 parallel jobs took {clock() - t1}s; they should ov
 assert(which("definitely-not-a-real-program-xyz") == null)
 assert(which("cargo") == null || is_file(which("cargo")))
 
+# --- commands that only change a shell itself are never run as programs, even where a program
+#     of that name exists (macOS has /usr/bin/cd: it changes the directory of nothing)
+let fake_bin = tempdir()
+if os() == "windows" {
+    write("{fake_bin}/cd.cmd", "@exit /b 0\r\n")
+} else {
+    write("{fake_bin}/cd", "#!/bin/sh\nexit 0\n")
+    chmod("{fake_bin}/cd", "+x")
+}
+let path_before = env.PATH
+env.PATH = fake_bin + (if os() == "windows" { ";" } else { ":" }) + path_before
+assert(which("cd") != null, "the fake `cd` program should be on PATH")
+let not_run = $?(cd {fake_bin})
+env.PATH = path_before
+rm(fake_bin)
+assert_eq(not_run.code, 127)
+assert("command not found: cd" in not_run.err, not_run.err)
+assert_eq(try { $ cd {fake_bin} } catch e { e.hint }, '`cd` is a function in Balm: cd("path")')
+
 # --- the command `balm` is this interpreter, whether or not one is installed on PATH
 assert_eq(which("balm"), exe_path())
 assert_eq($(balm -c 'print(exe_path())'), exe_path())

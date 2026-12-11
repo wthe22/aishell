@@ -284,7 +284,7 @@ fn reading_a_screen_at_a_time() {
     assert!(out.contains(&format!("{}4. Every failure", note(8, 20))), "{}", out);
     assert!(out.contains(&format!("{}2\n   `push pop insert remove`", note(16, 20))), "{}", out);
     assert!(out.contains("a function returns its last expression.\nGotchas\n-------\n"), "{}", out);
-    assert!(out.contains(&format!("{}split(text, sep?, limit?) -> list\n", note(8, 28))), "{}", out);
+    assert!(out.contains(&format!("{}split(text, sep?, limit?) -> list\n", note(8, 29))), "{}", out);
     assert!(out.contains("[Strings]  Also as a method: text.split(sep?, limit?)\n3. Strings\n----------\n"), "{}", out);
     assert!(out.ends_with("5\n"), "{}", out);
     // BALM_PAGE=0 turns it off

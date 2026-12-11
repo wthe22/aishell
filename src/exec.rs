@@ -190,7 +190,7 @@ fn not_found_hint(name: &str) -> Option<&'static str> {
         "grep" | "findstr" => "search files with grep(pattern, paths), or text with re_find_all(text, pattern)",
         "test" | "[" | "[[" => "test paths with exists(path), is_file(path), is_dir(path)",
         "read" => "read a line from the user with input(\"prompt\")",
-        "alias" => "define a function instead: fn name() { ... }",
+        "alias" | "unalias" => "define a function instead: fn name() { ... }",
         "true" | "false" => "use the values `true` and `false` directly",
         "head" | "tail" => "slice lines with read_lines(path)[..10] or read_lines(path)[-10..]",
         "wc" => "count with len(read_lines(path)) or len(text)",
@@ -198,6 +198,14 @@ fn not_found_hint(name: &str) -> Option<&'static str> {
         "curl" | "wget" => "make HTTP requests with fetch(url) or download(url, path)",
         _ => return None,
     })
+}
+
+/// Commands of a shell that change the shell itself: its directory, variables, aliases. A program
+/// cannot do that for the script that starts it, yet macOS ships programs with these names
+/// (`/usr/bin/cd` changes the directory of nothing and reports success). Never run one in place
+/// of the Balm function: the name is reported as not found, with the function to use.
+fn shell_only(name: &str) -> bool {
+    matches!(name, "cd" | "export" | "unset" | "alias" | "unalias" | "source" | "." | "exit" | "read")
 }
 
 pub fn resolve(name: &str) -> Result<PathBuf, BalmError> {
@@ -208,7 +216,7 @@ pub fn resolve(name: &str) -> Result<PathBuf, BalmError> {
             .with("cmd", crate::value::Value::str(name))
             .hint("everything else works in the playground (files live in memory); install Balm to run commands"));
     }
-    match which(name) {
+    match if shell_only(name) { None } else { which(name) } {
         Some(p) => Ok(p),
         None => {
             let mut e = BalmError::new(format!("command not found: {}", name))

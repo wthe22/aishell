@@ -384,7 +384,8 @@ control   assert assert_eq exit help import timeout retry
 - **Functions are not hoisted;** define helpers above the code that runs them.
 - **`??` reacts to null only,** not to `""`, `0`, `false` or `[]`.
 - **No shell behind commands:** no `&&`, `||`, `$VAR`, aliases, shell built-ins. On Windows
-  `echo`/`dir`/`type` are usually not programs.
+  `echo`/`dir`/`type` are usually not programs. `$ cd dir` is an error on every system (also
+  where a `cd` program exists: it could not change your script's directory): call `cd("dir")`.
 - **`$ cmd` and `$? cmd` run to the end of the line.** As an argument or list item use the
   parenthesized forms: `f($?(cmd), 2)`, never `f($? cmd, 2)`.
 - **A wildcard matching nothing is an error** in a command; `glob()` returns `[]` instead.

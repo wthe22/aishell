@@ -439,6 +439,10 @@ let out = run(["python", "-"], {stdin: "print(6 * 7)", env: {PYTHONUTF8: "1"}}).
 - The name `balm` is always the Balm that is running your script, whether or not one is installed
   on `PATH`: `$ balm other.balm --flag` starts a second interpreter of the same version.
 - `which("name")` returns the full path that would be run, or `null`.
+- `cd`, `export`, `unset`, `alias`, `source`, `exit` and `read` are never run as programs, even
+  where one exists (macOS has a `/usr/bin/cd`): a program can change only its own directory and
+  variables, never those of the script that started it. Balm reports `command not found` and
+  names the function to use instead, such as `cd("path")` or `env.NAME = "value"`.
 - **No shell is involved.** Shell built-ins, aliases and shell functions do not exist as
   programs. If you really want a shell to interpret a string, say so explicitly:
 
