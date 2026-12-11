@@ -30,7 +30,7 @@ jobs:
       - name: Test
         run: |
           set -o pipefail
-          cargo test 2>&1 | tee test.log
+          cargo test --no-fail-fast 2>&1 | tee test.log
       - name: Show what failed
         if: failure()
         run: |

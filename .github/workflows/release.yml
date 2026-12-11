@@ -76,7 +76,7 @@ jobs:
       - name: Test
         run: |
           set -o pipefail
-          cargo test --release 2>&1 | tee test.log
+          cargo test --release --no-fail-fast 2>&1 | tee test.log
       - name: Show what failed
         if: failure()
         run: |

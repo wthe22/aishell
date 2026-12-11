@@ -144,7 +144,8 @@ fn normalize(p: &str) -> String {
         ("//".to_string(), r.to_string())
     } else if let Some(r) = p.strip_prefix('/') {
         ("/".to_string(), r.to_string())
-    } else if p.len() >= 2 && p.as_bytes()[1] == b':' && p.as_bytes()[0].is_ascii_alphabetic() {
+    } else if cfg!(windows) && p.len() >= 2 && p.as_bytes()[1] == b':' && p.as_bytes()[0].is_ascii_alphabetic() {
+        // a drive letter; elsewhere `a:b` is an ordinary file name
         let rest = p[2..].trim_start_matches('/').to_string();
         (format!("{}/", &p[..2]), rest)
     } else {
@@ -179,7 +180,7 @@ pub fn abs_path(p: &str) -> String {
 
 fn is_absolute(p: &str) -> bool {
     let p = slash(p);
-    p.starts_with('/') || (p.len() >= 2 && p.as_bytes()[1] == b':' && p.as_bytes()[0].is_ascii_alphabetic())
+    p.starts_with('/') || (cfg!(windows) && p.len() >= 2 && p.as_bytes()[1] == b':' && p.as_bytes()[0].is_ascii_alphabetic())
 }
 
 fn join_paths(parts: &[String]) -> String {
@@ -396,7 +397,13 @@ mod tests {
     fn normalize_resolves_dots() {
         assert_eq!(normalize("a/./b/../c"), "a/c");
         assert_eq!(normalize("/a/../.."), "/");
-        assert_eq!(normalize("C:\\x\\..\\y"), "C:/y");
+        if cfg!(windows) {
+            assert_eq!(normalize("C:\\x\\..\\y"), "C:/y");
+        } else {
+            // no drive letters and no second separator there: both are ordinary characters
+            assert_eq!(normalize("a:b/./c"), "a:b/c");
+            assert_eq!(normalize("x\\..\\y"), "x\\..\\y");
+        }
         assert_eq!(normalize("../x"), "../x");
         assert_eq!(normalize("./"), ".");
     }
