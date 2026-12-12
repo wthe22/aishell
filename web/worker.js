@@ -9,10 +9,13 @@
 // Messages out:  {out: fd, text}                     output as it is printed (1 = stdout, 2 = stderr)
 //                {ask: key}                          the program waits for a line: send it to sw.js
 //                {cannotAsk: true}                   it wanted one, but sw.js is not there to pass it on
-//                {id, result, files, snapshot}       the request is finished
+//                {id, result, files, snapshot}       the request is finished (after "boot": also
+//                                                    canAsk, whether sw.js was there to wait with, and build)
 //                {id, crashed}                       the interpreter broke; it cannot be used again
 
 import { Exit, MemoryFS, Wasi } from "./wasi.js";
+
+const BUILD = "dev"; // the commit: pages.yml writes it here (see playground.js)
 
 // Programs start in this directory, which holds a few files for them to read (web/samples/).
 const WORK = "/work";
@@ -49,6 +52,7 @@ async function boot(module, restore) {
   api = instance.exports;
   if (api._initialize) api._initialize();
   call("run", { code: `cd(${JSON.stringify(WORK)})`, args: "" });
+  canAsk = fromServiceWorker("ping")?.ready === true;
 }
 
 // ---- standard input: a line typed on the page
@@ -138,7 +142,7 @@ let broken = null;
 onmessage = async ({ data }) => {
   if (data.op === "boot") {
     ready = boot(data.module, data.restore).then(
-      () => postMessage({ id: data.id, result: "ready", ...state() }),
+      () => postMessage({ id: data.id, result: "ready", canAsk, build: BUILD, ...state() }),
       (error) => {
         broken = String(error && error.message ? error.message : error);
         postMessage({ id: data.id, crashed: broken });

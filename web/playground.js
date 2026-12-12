@@ -7,6 +7,10 @@
 
 import { MemoryFS, Wasi } from "./wasi.js";
 
+// The commit the page was built from: pages.yml writes it in place of "dev", here and in worker.js
+// and sw.js, so that Info shows when a browser runs an old copy of one of them.
+const BUILD = "dev";
+
 // The examples offered above the editor (web/examples/NAME.balm). test.mjs checks the list.
 const EXAMPLES = [
   ["1-hello", "Hello"],
@@ -22,8 +26,29 @@ const el = {
   examples: $("examples"), revert: $("revert"), args: $("args"), run: $("run"), stop: $("stop"),
   code: $("code"), paint: $("paint"), gutter: $("gutter"), status: $("status"),
   console: $("console"), output: $("output"), prompt: $("prompt"), label: $("prompt-label"),
-  entry: $("entry"), entryPaint: $("entry-paint"), clear: $("clear"), reset: $("reset"), files: $("files"),
+  entry: $("entry"), entryPaint: $("entry-paint"), info: $("info"), clear: $("clear"), reset: $("reset"),
+  files: $("files"),
 };
+
+// ------------------------------------------------- what happened, for a problem report
+
+const started = performance.now();
+const happened = []; // [milliseconds since the page started, what]
+
+/** Note what the page did or found, for Info (and the browser's console). */
+function logEvent(text) {
+  happened.push([performance.now() - started, text]);
+  if (happened.length > 60) happened.splice(20, 1); // keep how it started, and the latest
+  console.info(`[playground] ${text}`);
+}
+
+addEventListener("error", (event) => logEvent(`page error: ${event.message}`));
+addEventListener("unhandledrejection", (event) => logEvent(`page error: ${event.reason?.message ?? event.reason}`));
+let controlled = Boolean(navigator.serviceWorker?.controller);
+navigator.serviceWorker?.addEventListener("controllerchange", () => {
+  logEvent(controlled ? "a new version of sw.js took over" : "sw.js took control of the page");
+  controlled = true;
+});
 
 // ------------------------------------------------------------ terminal colors
 
@@ -165,6 +190,10 @@ let wasmModule = null;
 let worker = null;
 let nextId = 1;
 let busy = false;
+let workerCanAsk = false; // the worker reached sw.js when it started, so a program can wait for typing
+let sessionUsed = false; // the prompt's session holds something (variables) that a new worker would lose
+let replacedForInput = false;
+let workerBuild = null;
 let snapshot = null; // the files after the last request, to put back when the worker is replaced
 const waiting = new Map();
 
@@ -180,6 +209,8 @@ async function loadModule() {
 }
 
 function startWorker(restore) {
+  workerCanAsk = false;
+  sessionUsed = false;
   worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.out) {
@@ -198,6 +229,12 @@ function startWorker(restore) {
     if (!request) return;
     waiting.delete(data.id);
     if (data.snapshot !== undefined) snapshot = data.snapshot;
+    if (data.canAsk !== undefined) {
+      workerCanAsk = data.canAsk;
+      workerBuild = data.build;
+      logEvent(`interpreter started (worker.js ${data.build}): ` +
+        (data.canAsk ? "it reached sw.js, so input() can wait for typing" : "it could not reach sw.js, so input() would find no input"));
+    }
     if (data.files) showFiles(data.files);
     if (data.crashed !== undefined || data.failed !== undefined) request.reject(new Crash(data.crashed ?? data.failed));
     else request.resolve(data.result);
@@ -240,15 +277,28 @@ function setBusy(now) {
   el.prompt.classList.toggle("busy", now);
 }
 
+/** The worker started before sw.js took control of the page (the first visit, on a slow device),
+ *  so a program in it cannot wait for typing: once sw.js is in control, start a worker that can.
+ *  Only once, and only while that loses nothing (files are put back; variables would not be). */
+async function replaceWorkerForInput() {
+  if (workerCanAsk || sessionUsed || replacedForInput || !navigator.serviceWorker?.controller) return;
+  replacedForInput = true;
+  logEvent("sw.js is in control now: starting the interpreter again, so that input() can wait");
+  await restart(snapshot);
+}
+
 /** Run one request with the page showing that it is busy. Returns undefined if it was stopped
  *  or the interpreter crashed (both are reported in the console). */
 async function work(op, fields) {
   if (busy) return undefined;
   setBusy(true);
   try {
+    await replaceWorkerForInput();
+    if (op === "enter") sessionUsed = true;
     return await request(op, fields);
   } catch (error) {
     if (error instanceof Stopped) return undefined;
+    logEvent(`the interpreter stopped working: ${error.message}`);
     stopAsking();
     flush();
     note(`\nThe interpreter stopped working (${error.message}). It was started again: variables are gone, ${filesNote()}.`);
@@ -527,6 +577,7 @@ el.run.addEventListener("click", runProgram);
 el.stop.addEventListener("click", async () => {
   if (!busy) return;
   el.stop.disabled = true;
+  logEvent("Stop");
   stopAsking();
   flush();
   note(`\n(stopped: variables are gone, ${filesNote()})`);
@@ -652,10 +703,12 @@ function doneAsking() {
 /** The program wanted a line, and nothing typed here can reach it. */
 function cannotAsk() {
   stopAsking();
+  logEvent("a program read its input, and could not wait for typing");
   if (told) return;
   told = true;
   note("\n(this page cannot pass what you type to the program: the browser did not start its service worker, " +
-    "so the program sees the end of input. A reload may help; in a private window it may not work at all.)");
+    "so the program sees the end of input. A reload may help; in a private window it may not work at all. " +
+    "Info, above, shows what the page found.)");
 }
 
 async function enter() {
@@ -753,6 +806,60 @@ function clearConsole() {
 
 el.clear.addEventListener("click", clearConsole);
 
+/** Show, and copy, what the page knows about itself and this browser: for a problem report. */
+async function showInfo() {
+  const sw = navigator.serviceWorker;
+  const json = async (url) => {
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  };
+  const [registration, published, ping] = await Promise.all([
+    sw ? sw.getRegistration().catch(() => null) : null,
+    json("build.json"), // written by pages.yml
+    json("__balm_stdin?ping"), // answered by sw.js when it controls this page
+  ]);
+  const yes = (value) => (value ? "yes" : "no");
+  let page = `build ${BUILD}; newest published: ${published?.commit ?? "unknown (not published from here)"}`;
+  if (published && BUILD !== "dev" && published.commit !== BUILD) page += " (this copy is older: reload the page)";
+  const rows = [
+    ["page", page],
+    ["interpreter", `worker.js ${workerBuild ?? "?"}; can wait for typing: ${yes(workerCanAsk)}` +
+      (replacedForInput ? " (it was started again for that)" : "")],
+    ["sw.js", !sw ? "this browser offers no service workers"
+      : `${registration?.active?.state ?? "not registered"}; in control of the page: ${yes(sw.controller)}; ` +
+        `answers: ${ping ? `yes (${ping.build})` : "no"}`],
+    ["browser", navigator.userAgent],
+    ["screen", `${innerWidth}x${innerHeight} at ${devicePixelRatio}x; touch: ${yes(navigator.maxTouchPoints > 0)}; ` +
+      `secure context: ${yes(isSecureContext)}`],
+  ];
+  const width = Math.max(...rows.map(([name]) => name.length));
+  const text = [
+    ...rows.map(([name, value]) => `${name.padEnd(width)}  ${value}`),
+    "",
+    "what happened:",
+    ...happened.map(([ms, what]) => `${(ms / 1000).toFixed(2).padStart(8)} s  ${what}`),
+  ].join("\n");
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    copied = true;
+  } catch {
+    // not allowed here: it can still be selected and copied
+  }
+  mark();
+  note("\n── page info ──");
+  stream.reset();
+  write([["", text + "\n"]]);
+  note(copied ? "── (copied: paste it into a problem report)" : "── (select it and copy it into a problem report)");
+  readFromTop();
+}
+
+el.info.addEventListener("click", showInfo);
+
 el.reset.addEventListener("click", async () => {
   setBusy(true);
   try {
@@ -822,21 +929,29 @@ function showLinks() {
 /** Start sw.js, which passes typed lines to a program (see there), before the worker it serves.
  *  Never fails: without it the page works, and a program reading its input finds it at its end. */
 async function startServiceWorker() {
-  if (!("serviceWorker" in navigator)) return;
-  const giveUp = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  if (!("serviceWorker" in navigator)) {
+    logEvent("this browser offers no service workers");
+    return;
+  }
+  const sw = navigator.serviceWorker;
+  const giveUp = (ms) => new Promise((resolve) => setTimeout(() => resolve("late"), ms));
+  logEvent(sw.controller ? "sw.js was in control from the start" : "sw.js is not in control: starting it");
   try {
-    await navigator.serviceWorker.register("sw.js");
-    await Promise.race([navigator.serviceWorker.ready, giveUp(5000)]);
+    await sw.register("sw.js");
+    if ((await Promise.race([sw.ready, giveUp(5000)])) === "late") logEvent("sw.js was not ready after 5 s");
     // the first time, it takes the page over a moment after it starts
-    if (!navigator.serviceWorker.controller) {
-      await Promise.race([new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true })), giveUp(1000)]);
+    if (!sw.controller) {
+      const control = new Promise((resolve) => sw.addEventListener("controllerchange", resolve, { once: true }));
+      if ((await Promise.race([control, giveUp(1000)])) === "late") logEvent("sw.js did not take control within 1 s");
     }
-  } catch {
+  } catch (error) {
     // not allowed here (a private window in some browsers)
+    logEvent(`sw.js could not be started: ${error.message}`);
   }
 }
 
 async function start() {
+  logEvent(`page ${BUILD} loaded`);
   showLinks();
   for (const [name, title] of EXAMPLES) el.examples.append(new Option(title, name));
   let current = null;
@@ -853,8 +968,9 @@ async function start() {
   const example = showExample(el.examples.value);
   try {
     if (typeof WebAssembly !== "object") throw new Error("this browser has no WebAssembly");
-    [wasmModule] = await Promise.all([loadModule(), startServiceWorker()]);
+    [wasmModule] = await Promise.all([loadModule().then((m) => (logEvent("balm.wasm compiled"), m)), startServiceWorker()]);
     await Promise.all([startWorker(null), startLocal()]);
+    await replaceWorkerForInput();
     await example;
     paintAll();
     await request("banner");
@@ -863,6 +979,7 @@ async function start() {
     setBusy(false);
     if (matchMedia("(min-width: 861px)").matches) el.entry.focus();
   } catch (error) {
+    logEvent(`the interpreter could not be loaded: ${error.message}`);
     setStatus(`The interpreter could not be loaded: ${error.message}`, true);
     note(`The interpreter could not be loaded: ${error.message}`);
   }

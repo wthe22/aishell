@@ -227,6 +227,11 @@ for (const name of readdirSync(here).filter((n) => /\.(html|css|js)$/.test(n))) 
   }
 }
 
+// ---- ...and writes the commit into each script that shows it (Info)
+const stamped = readdirSync(here).filter((n) => n.endsWith(".js") && readFileSync(join(here, n), "utf8").includes('const BUILD = "dev";'));
+const stamping = /for f in ([\w. ]+); do/.exec(workflow);
+expect("pages.yml writes the build into every script that has one", stamping && stamping[1].split(" ").sort(), stamped.sort());
+
 // ---- every example offered on the page runs
 for (const name of readdirSync(join(here, "examples")).filter((n) => n.endsWith(".balm")).sort()) {
   const fresh = boot();

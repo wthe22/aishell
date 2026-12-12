@@ -132,7 +132,11 @@ builtins.md):
   the lists in `playground.js`/`worker.js` and the directories disagree, or when `pages.yml` does
   not publish a file of the page. Standard input works there without any `cfg`: the worker blocks
   on a synchronous request that `web/sw.js` holds until the page sends the typed line; without
-  that service worker (a private window), a program finds its input at its end, as before.
+  that service worker (a private window), a program finds its input at its end, as before. To
+  triage a report from a browser, ask for what the shell's Info button prints: the build of the
+  page, `worker.js` and `sw.js` (`pages.yml` writes the commit over `const BUILD = "dev"`), the
+  newest published build (`build.json`), the service worker's state and what the page did since it
+  loaded.
 - Cross-platform: results use `/` in paths. `ci.yml` runs the suite on Windows, Linux and macOS
   for every push; on this machine only Windows exists, where
   `cargo check --target x86_64-linux-android --no-default-features` at least type-checks the

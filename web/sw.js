@@ -6,13 +6,14 @@
 // tells the page that it is waiting and requests __balm_stdin?key=K; this service worker holds that
 // request until the page posts the line typed for K.
 //
-// Requests:  __balm_stdin?ping     {ready: true}: tells the worker that it can wait here
+// Requests:  __balm_stdin?ping     {ready: true, build}: tells the worker that it can wait here
 //            __balm_stdin?key=K    {text}: what was typed, null for the end of input;
 //                                  {wait: true} when nothing came for a while: ask again
 // Messages:  {key, text}           from the page: the answer for K
 //
 // Every other request goes to the network as if this file did not exist.
 
+const BUILD = "dev"; // the commit: pages.yml writes it here (see playground.js)
 const ROUTE = new URL("__balm_stdin", self.registration.scope).href;
 // A browser stops a service worker that keeps one event open for minutes: answer before that.
 const HOLD_MS = 20000;
@@ -38,7 +39,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin + url.pathname !== ROUTE) return;
   if (url.searchParams.has("ping")) {
-    event.respondWith(reply({ ready: true }));
+    event.respondWith(reply({ ready: true, build: BUILD }));
     return;
   }
   const key = url.searchParams.get("key") ?? "";

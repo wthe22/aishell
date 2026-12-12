@@ -58,6 +58,13 @@ jobs:
           cp web/index.html web/style.css web/playground.js web/worker.js web/wasi.js web/sw.js _site/
           cp -r web/examples web/samples _site/
           cp target/wasm32-wasip1/release/balm_web.wasm _site/balm.wasm
+          # the commit, for the page's Info button: it shows when a browser runs an old copy
+          build="${GITHUB_SHA::7}"
+          for f in playground.js worker.js sw.js; do
+            grep -q 'const BUILD = "dev";' "_site/$f" || { echo "::error::no BUILD constant in $f"; exit 1; }
+            sed -i "s/const BUILD = \"dev\";/const BUILD = \"$build\";/" "_site/$f"
+          done
+          printf '{"commit": "%s", "time": "%s"}\n' "$build" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > _site/build.json
           ls -l _site
       - uses: actions/upload-pages-artifact@v5
         with:
