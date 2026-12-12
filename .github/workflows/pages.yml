@@ -55,7 +55,7 @@ jobs:
       - name: Put the page together
         run: |
           mkdir _site
-          cp web/index.html web/style.css web/playground.js web/worker.js web/wasi.js _site/
+          cp web/index.html web/style.css web/playground.js web/worker.js web/wasi.js web/sw.js _site/
           cp -r web/examples web/samples _site/
           cp target/wasm32-wasip1/release/balm_web.wasm _site/balm.wasm
           ls -l _site

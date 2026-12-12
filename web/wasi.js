@@ -103,11 +103,16 @@ export class Wasi {
    * @param {MemoryFS} options.fs
    * @param {Record<string, string>} [options.env]
    * @param {(fd: number, bytes: Uint8Array) => void} options.output  called for stdout (1) and stderr (2)
+   * @param {() => (Uint8Array | null)} [options.input]  called when the program reads standard input
+   *   and nothing is left of the last answer: more text (a line typed, with its newline), or null for
+   *   the end of input. It may block. Without it, standard input is always at its end.
    */
-  constructor({ fs, env = {}, output }) {
+  constructor({ fs, env = {}, output, input = () => null }) {
     this.fs = fs;
     this.env = Object.entries(env).map(([k, v]) => new TextEncoder().encode(`${k}=${v}\0`));
     this.output = output;
+    this.input = input;
+    this.stdin = new Uint8Array(0); // what is left of the last answer
     this.memory = null;
     this.fds = new Map([
       [0, { stdio: true }],
@@ -303,8 +308,18 @@ export class Wasi {
         open.pos += n;
         total += n;
       }
+    } else if (fd === 0) {
+      // standard input: what the host gives, as a terminal would, one answer at a time; reading
+      // nothing means the end of input
+      if (this.stdin.length === 0) this.stdin = this.input() ?? new Uint8Array(0);
+      for (const [ptr, len] of this.iovecs(iovsPtr, iovsLen)) {
+        const n = Math.min(len, this.stdin.length);
+        if (n <= 0) break;
+        this.bytes(ptr, n).set(this.stdin.subarray(0, n));
+        this.stdin = this.stdin.subarray(n);
+        total += n;
+      }
     }
-    // standard input: nobody is there to type, so it is at its end
     this.view().setUint32(readPtr, total, true);
     return ERRNO.SUCCESS;
   }

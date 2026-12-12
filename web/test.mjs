@@ -14,13 +14,14 @@ const wasmPath = process.argv[2] ?? join(here, "../target/wasm32-wasip1/release/
 const module = new WebAssembly.Module(readFileSync(wasmPath));
 const encoder = new TextEncoder();
 
-/** A fresh interpreter with an empty file system (plus /work, where programs start). */
-function boot(env = {}) {
+/** A fresh interpreter with an empty file system (plus /work, where programs start). `input`
+ *  answers when a program reads its standard input, as the page does with what is typed. */
+function boot(env = {}, input = undefined) {
   const fs = new MemoryFS();
   fs.mkdirs("/tmp");
   fs.mkdirs("/work");
   const out = { 1: "", 2: "" };
-  const wasi = new Wasi({ fs, env: { HOME: "/home/me", ...env }, output: (fd, bytes) => (out[fd] += new TextDecoder().decode(bytes)) });
+  const wasi = new Wasi({ fs, env: { HOME: "/home/me", ...env }, output: (fd, bytes) => (out[fd] += new TextDecoder().decode(bytes)), input });
   const api = new WebAssembly.Instance(module, wasi.imports).exports;
   wasi.memory = api.memory;
   const give = (text) => {
@@ -134,13 +135,37 @@ r = balm.run(`
     sleep(0.05)
     assert(clock() - t >= 0.04)
     assert_eq(try { timeout(0.05, () => { while true { } }) } catch e { e.kind }, "timeout")
-    assert_eq(input("? "), null)        # nobody can answer on a web page
+    assert_eq(input("? "), null)        # a host that gives no input: always at its end
     assert_eq(env.HOME, home())
     fn depth(n) { if n == 0 { 0 } else { 1 + depth(n - 1) } }
     assert_eq(depth(150), 150)
     print(os(), arch(), "ok")
 `);
 expect("strings, data, time, recursion", r, { exit: 0, out: "wasi wasm32 ok\n", err: "? " });
+
+// ---- standard input: one answer at a time, as typed on the page
+{
+  const answers = ["Ann\n", "\n", "two\nlines\n", null, "y\n", "rest of\n", "the input\n", null, "late\n"];
+  let asks = 0;
+  const typed = boot({}, () => {
+    asks++;
+    const next = answers.shift();
+    return next === null || next === undefined ? null : encoder.encode(next);
+  });
+  r = typed.run(`
+    assert_eq(input("Your name: "), "Ann")
+    assert_eq(input(), "")
+    assert_eq([input(), input()], ["two", "lines"])
+    assert_eq(input("more? "), null)
+    assert(confirm("sure?"))
+    assert_eq(read_stdin(), "rest of\\nthe input\\n")
+    assert_eq(input(), "late")          # the end of input is not forever, as in a terminal
+    print("stdin ok")
+  `);
+  expect("input(), read_stdin() and confirm() read what the host gives", r, { exit: 0, out: "stdin ok\n", err: "Your name: more? sure? [y/N] " });
+  expect("...asking once per answer, and again after the end of input", asks, 9);
+  expect("the prompt's session reads it too", typed.enter('print(input("again? "))\n'), { step: 0, out: "null\n", err: "again? " });
+}
 
 // ---- there are no programs to run in a browser, and no network: both say so
 r = balm.run("$ git status");
@@ -192,6 +217,15 @@ expect("playground.js lists the files in examples/", offered, readdirSync(join(h
 const samples = readdirSync(join(here, "samples")).sort();
 const listed = /const SAMPLES = (\[[^\]]*\])/.exec(readFileSync(join(here, "worker.js"), "utf8"));
 expect("worker.js lists the files in samples/", listed && JSON.parse(listed[1]), samples);
+
+// ---- the published page gets every file it is made of
+const workflow = readFileSync(join(here, "../.github/workflows/pages.yml"), "utf8");
+for (const name of readdirSync(here).filter((n) => /\.(html|css|js)$/.test(n))) {
+  if (!workflow.includes(`web/${name} `)) {
+    failures++;
+    console.error(`FAILED: .github/workflows/pages.yml does not publish web/${name}`);
+  }
+}
 
 // ---- every example offered on the page runs
 for (const name of readdirSync(join(here, "examples")).filter((n) => n.endsWith(".balm")).sort()) {

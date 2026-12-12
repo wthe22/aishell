@@ -76,7 +76,7 @@ node web/serve.mjs                        # the playground at http://localhost:8
 | `docs/`                 | tutorial, language, commands, bash-to-balm, cookbook, cheatsheet; `builtins.md` is generated |
 | `examples/*.balm`       | complete scripts                                                        |
 | `editors/`              | syntax highlighting: tree-sitter grammar and the Zed extension (`editors/README.md`) |
-| `web/`                  | the browser playground: `src/lib.rs` (what the WebAssembly module exports), `wasi.js` (files in memory, clock, output), `worker.js`, `playground.js`, `index.html`, `examples/`, `samples/`, `test.mjs`, `serve.mjs` |
+| `web/`                  | the browser playground: `src/lib.rs` (what the WebAssembly module exports), `wasi.js` (files in memory, clock, output, input), `worker.js`, `sw.js` (passes a line typed on the page to a program blocked in `input()`), `playground.js`, `index.html`, `examples/`, `samples/`, `test.mjs`, `serve.mjs` |
 | `.github/workflows/`    | `ci.yml` runs the tests on Windows, Linux and macOS; `pages.yml` publishes the playground on a push to main; `release.yml` builds the downloads from a `v*` tag |
 
 ## The documentation is tested
@@ -129,7 +129,10 @@ builtins.md):
   because the std calls panic; call depth 200, since the stack is the browser's; `os()` is
   `"wasi"`). New code that touches the system must pass `node web/test.mjs` too. The page's
   examples (`web/examples`) are also run natively by `playground_examples`; `test.mjs` fails when
-  the lists in `playground.js`/`worker.js` and the directories disagree.
+  the lists in `playground.js`/`worker.js` and the directories disagree, or when `pages.yml` does
+  not publish a file of the page. Standard input works there without any `cfg`: the worker blocks
+  on a synchronous request that `web/sw.js` holds until the page sends the typed line; without
+  that service worker (a private window), a program finds its input at its end, as before.
 - Cross-platform: results use `/` in paths. `ci.yml` runs the suite on Windows, Linux and macOS
   for every push; on this machine only Windows exists, where
   `cargo check --target x86_64-linux-android --no-default-features` at least type-checks the

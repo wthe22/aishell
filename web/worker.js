@@ -7,6 +7,8 @@
 //                {id, op: "banner"}                  print the greeting
 //                {id, op: "read", path}              the text of a file
 // Messages out:  {out: fd, text}                     output as it is printed (1 = stdout, 2 = stderr)
+//                {ask: key}                          the program waits for a line: send it to sw.js
+//                {cannotAsk: true}                   it wanted one, but sw.js is not there to pass it on
 //                {id, result, files, snapshot}       the request is finished
 //                {id, crashed}                       the interpreter broke; it cannot be used again
 
@@ -40,12 +42,55 @@ async function boot(module, restore) {
     fs,
     env: { FORCE_COLOR: "1", HOME: "/home/me", USER: "me", BALM_PLAYGROUND: "1" },
     output: (fd, bytes) => postMessage({ out: fd, text: decoders[fd].decode(bytes, { stream: true }) }),
+    input: typedLine,
   });
   const instance = await WebAssembly.instantiate(module, wasi.imports);
   wasi.memory = instance.exports.memory;
   api = instance.exports;
   if (api._initialize) api._initialize();
   call("run", { code: `cd(${JSON.stringify(WORK)})`, args: "" });
+}
+
+// ---- standard input: a line typed on the page
+//
+// WebAssembly code cannot pause here to wait for a message, but a synchronous request blocks it
+// until the request is answered. The page's service worker (sw.js) holds that request until the
+// page sends what was typed.
+
+const STDIN = new URL("__balm_stdin", import.meta.url).href;
+const session = self.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+let asked = 0;
+let canAsk = false;
+
+/** GET a URL of sw.js and wait for the answer. Null if it did not answer (it is not running). */
+function fromServiceWorker(query) {
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", `${STDIN}?${query}`, false);
+    xhr.send();
+    return xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The next line typed for the program, with its newline; null for the end of input. */
+function typedLine() {
+  canAsk ||= fromServiceWorker("ping")?.ready === true;
+  if (!canAsk) {
+    postMessage({ cannotAsk: true });
+    return null;
+  }
+  const key = `${session}-${++asked}`;
+  postMessage({ ask: key });
+  for (;;) {
+    const answer = fromServiceWorker(`key=${encodeURIComponent(key)}`);
+    if (answer === null) {
+      postMessage({ cannotAsk: true });
+      return null;
+    }
+    if (!answer.wait) return typeof answer.text === "string" ? encoder.encode(answer.text) : null;
+  }
 }
 
 /** Call a function of the interpreter that takes texts (and then numbers). */

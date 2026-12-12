@@ -211,6 +211,10 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 #prompt { display: flex; gap: 0.6em; align-items: baseline; }
 #prompt label { color: var(--cyan); font-weight: 700; white-space: pre; }
 #prompt.busy label { color: var(--gray); }
+/* a program waits for a line: what it printed last stands where "balm>" was, and the typing follows it */
+#prompt.asking { gap: 0; align-items: last baseline; }
+#prompt.asking label { color: var(--fg); font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 75%; }
+#entry::placeholder { color: var(--gray); opacity: 1; }
 
 .entry { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 

@@ -2,6 +2,7 @@
 //
 //   worker.js   runs programs and the prompt's session; ending the worker is how Stop works
 //   wasi.js     what the interpreter needs from its host: files in memory, a clock, output
+//   sw.js       a service worker that passes a line typed here to a program waiting for it
 //   this file   the page; a second copy of the interpreter here colors the text as you type
 
 import { MemoryFS, Wasi } from "./wasi.js";
@@ -185,6 +186,14 @@ function startWorker(restore) {
       write(stream.feed(data.text));
       return;
     }
+    if (data.ask !== undefined) {
+      ask(data.ask);
+      return;
+    }
+    if (data.cannotAsk) {
+      cannotAsk();
+      return;
+    }
     const request = waiting.get(data.id);
     if (!request) return;
     waiting.delete(data.id);
@@ -217,6 +226,7 @@ function request(op, fields = {}) {
 
 /** Replace the worker: the only way to stop WebAssembly code that is running. */
 async function restart(restore) {
+  stopAsking();
   worker.terminate();
   for (const request of waiting.values()) request.reject(new Stopped());
   waiting.clear();
@@ -239,6 +249,7 @@ async function work(op, fields) {
     return await request(op, fields);
   } catch (error) {
     if (error instanceof Stopped) return undefined;
+    stopAsking();
     flush();
     note(`\nThe interpreter stopped working (${error.message}). It was started again: variables are gone, ${filesNote()}.`);
     pending = "";
@@ -362,7 +373,9 @@ function checkSoon() {
       local = null;
       startLocal().catch(() => {});
     }
-    setStatus(message, line > 0);
+    // while a program waits for a line, the status says so: show this when it is done waiting
+    if (asking !== null) statusBefore = [message, line > 0];
+    else setStatus(message, line > 0);
     if (line !== badLine) {
       badLine = line;
       paintGutter();
@@ -514,6 +527,7 @@ el.run.addEventListener("click", runProgram);
 el.stop.addEventListener("click", async () => {
   if (!busy) return;
   el.stop.disabled = true;
+  stopAsking();
   flush();
   note(`\n(stopped: variables are gone, ${filesNote()})`);
   pending = "";
@@ -540,7 +554,8 @@ function showPrompt() {
 function paintEntry() {
   const text = el.entry.value;
   el.entry.rows = Math.min(12, text.split("\n").length);
-  el.entryPaint.replaceChildren(highlight(text, pending ? 0 : 1), text.endsWith("\n") ? " " : "");
+  const painted = asking !== null ? document.createTextNode(text) : highlight(text, pending ? 0 : 1);
+  el.entryPaint.replaceChildren(painted, text.endsWith("\n") ? " " : "");
   el.entryPaint.style.transform = `translate(${-el.entry.scrollLeft}px, ${-el.entry.scrollTop}px)`;
 }
 
@@ -550,7 +565,104 @@ function setEntry(text) {
   paintEntry();
 }
 
+// ------------------------------------- a program waiting for a line (input(), read_stdin())
+
+let asking = null; // the key of the line the program waits for (see worker.js and sw.js)
+let shellDraft = ""; // what was typed at the prompt before the program asked
+let statusBefore = ["", false];
+let told = false; // that typing cannot reach programs on this page
+
+/** The program asked for a line: the entry line becomes where it is typed, after the prompt
+ *  the program printed (that unfinished last line of output moves into the label). */
+function ask(key) {
+  if (asking === null) {
+    shellDraft = el.entry.value;
+    statusBefore = [el.status.textContent, el.status.classList.contains("bad")];
+  }
+  asking = key;
+  el.label.replaceChildren(...unfinishedLine());
+  el.prompt.classList.add("asking");
+  el.entry.placeholder = "the program waits for a line (Ctrl+D: end of input)";
+  setEntry("");
+  setStatus("The program is waiting for a line: type it in the shell. Enter sends it, Ctrl+D ends the input.");
+  el.console.scrollTop = el.console.scrollHeight;
+  el.entry.focus({ preventScroll: true });
+}
+
+/** Take the last line of the output out of it, if it is not finished yet. */
+function unfinishedLine() {
+  flush();
+  const taken = [];
+  for (let node = el.output.lastChild; node; ) {
+    const text = node.textContent;
+    const at = text.lastIndexOf("\n");
+    const before = node.previousSibling;
+    if (at === -1) {
+      taken.unshift(node);
+      node = before;
+      continue;
+    }
+    if (at < text.length - 1) {
+      // the line begins inside this piece (a text, or a colored span holding one)
+      if (node.nodeType === Node.TEXT_NODE) {
+        taken.unshift(node.splitText(at + 1));
+      } else if (node.childNodes.length === 1 && node.firstChild.nodeType === Node.TEXT_NODE) {
+        const rest = node.cloneNode(false);
+        rest.append(node.firstChild.splitText(at + 1));
+        taken.unshift(rest);
+      }
+    }
+    break;
+  }
+  for (const node of taken) node.remove();
+  return taken;
+}
+
+/** Send the program what was typed: a line, or null for the end of input. */
+function answer(text) {
+  const key = asking;
+  const echo = document.createElement("span");
+  if (text === null) echo.append(Object.assign(document.createElement("span"), { className: "note", textContent: "(end of input)" }));
+  else echo.textContent = text;
+  el.output.append(...el.label.childNodes, echo, "\n");
+  doneAsking();
+  navigator.serviceWorker.ready.then((registration) =>
+    registration.active.postMessage({ key, text: text === null ? null : text + "\n" }),
+  );
+}
+
+/** The program was stopped while it waited: put its prompt back into the output. */
+function stopAsking() {
+  if (asking === null) return;
+  el.output.append(...el.label.childNodes);
+  doneAsking();
+}
+
+function doneAsking() {
+  asking = null;
+  el.prompt.classList.remove("asking");
+  el.entry.placeholder = "";
+  showPrompt();
+  setEntry(shellDraft);
+  shellDraft = "";
+  setStatus(...statusBefore);
+  el.console.scrollTop = el.console.scrollHeight;
+}
+
+/** The program wanted a line, and nothing typed here can reach it. */
+function cannotAsk() {
+  stopAsking();
+  if (told) return;
+  told = true;
+  note("\n(this page cannot pass what you type to the program: the browser did not start its service worker, " +
+    "so the program sees the end of input. A reload may help; in a private window it may not work at all.)");
+}
+
 async function enter() {
+  if (asking !== null) {
+    answer(el.entry.value);
+    return;
+  }
   if (busy) return;
   const text = el.entry.value.replace(/\n+$/, "");
   if (text.trim() !== "" && history[history.length - 1] !== text) history.push(text);
@@ -590,9 +702,18 @@ el.prompt.addEventListener("submit", (event) => {
 
 el.entry.addEventListener("keydown", (event) => {
   const oneLine = !el.entry.value.includes("\n");
+  const nothingSelected = el.entry.selectionStart === el.entry.selectionEnd;
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     enter();
+  } else if (asking !== null && event.ctrlKey && (event.key === "d" || event.key === "c")) {
+    // as in a terminal: Ctrl+D on an empty line ends the input, Ctrl+C stops the program
+    if (event.key === "c" && !nothingSelected) return;
+    event.preventDefault();
+    if (event.key === "c") el.stop.click();
+    else if (el.entry.value === "") answer(null);
+  } else if (asking !== null) {
+    // the program's line is not an entry for the shell: no history here
   } else if (event.key === "ArrowUp" && oneLine && historyAt > 0) {
     event.preventDefault();
     if (historyAt === history.length) draft = el.entry.value;
@@ -604,7 +725,7 @@ el.entry.addEventListener("keydown", (event) => {
   } else if (event.key === "l" && event.ctrlKey) {
     event.preventDefault();
     clearConsole();
-  } else if (event.key === "c" && event.ctrlKey && el.entry.selectionStart === el.entry.selectionEnd) {
+  } else if (event.key === "c" && event.ctrlKey && nothingSelected) {
     // as in a terminal: give up the line being typed
     event.preventDefault();
     pending = "";
@@ -698,6 +819,23 @@ function showLinks() {
   }
 }
 
+/** Start sw.js, which passes typed lines to a program (see there), before the worker it serves.
+ *  Never fails: without it the page works, and a program reading its input finds it at its end. */
+async function startServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  const giveUp = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  try {
+    await navigator.serviceWorker.register("sw.js");
+    await Promise.race([navigator.serviceWorker.ready, giveUp(5000)]);
+    // the first time, it takes the page over a moment after it starts
+    if (!navigator.serviceWorker.controller) {
+      await Promise.race([new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true })), giveUp(1000)]);
+    }
+  } catch {
+    // not allowed here (a private window in some browsers)
+  }
+}
+
 async function start() {
   showLinks();
   for (const [name, title] of EXAMPLES) el.examples.append(new Option(title, name));
@@ -715,7 +853,7 @@ async function start() {
   const example = showExample(el.examples.value);
   try {
     if (typeof WebAssembly !== "object") throw new Error("this browser has no WebAssembly");
-    wasmModule = await loadModule();
+    [wasmModule] = await Promise.all([loadModule(), startServiceWorker()]);
     await Promise.all([startWorker(null), startLocal()]);
     await example;
     paintAll();
