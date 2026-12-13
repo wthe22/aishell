@@ -37,6 +37,12 @@ mod imp {
         BalmError::new(format!("{}(): {} {} failed: {}", a.name, method, url, e)).kind("net").with("url", Value::str(url)).into()
     }
 
+    /// The request method: the `method` option, or POST when there is a body, or GET.
+    fn method_of(o: &Opts) -> Res<String> {
+        let has_body = ["json", "form", "body"].iter().any(|k| o.get(k).is_some());
+        Ok(o.str("method")?.map(|m| m.to_uppercase()).unwrap_or_else(|| if has_body { "POST" } else { "GET" }.to_string()))
+    }
+
     /// Build and send a request from fetch()-style options. Returns the response even for 4xx/5xx.
     fn send(it: &Interp, a: &Args, url: &str, o: &Opts, overall_timeout: Option<f64>) -> Res<(String, ureq::Response)> {
         let mut builder = ureq::AgentBuilder::new().user_agent(USER_AGENT);
@@ -70,7 +76,7 @@ mod imp {
         } else {
             o.get("body").map(|b| b.display().into_bytes())
         };
-        let method = o.str("method")?.map(|m| m.to_uppercase()).unwrap_or_else(|| if body.is_some() { "POST" } else { "GET" }.to_string());
+        let method = method_of(o)?;
 
         let mut req = agent.request(&method, url);
         if let Some(q) = o.record("query")? {
@@ -127,6 +133,17 @@ mod imp {
         let url = a.str(0)?;
         let o = a.opts(1, &["method", "headers", "query", "timeout", "check", "json", "form", "body"])?;
         let timeout = o.num("timeout")?.unwrap_or(30.0);
+        // A dry run reads (GET, HEAD) but sends nothing that asks a server to change something.
+        let asked = method_of(&o)?;
+        if asked != "GET" && asked != "HEAD" && crate::dry::skip(|| format!("send {} {}", asked, url)) {
+            let mut m = IndexMap::new();
+            m.insert("status".to_string(), Value::Int(200));
+            m.insert("ok".to_string(), Value::Bool(true));
+            m.insert("headers".to_string(), Value::record(IndexMap::new()));
+            m.insert("body".to_string(), Value::str(""));
+            m.insert("json".to_string(), Value::Null);
+            return Ok(Value::record(m));
+        }
         let (method, resp) = send(it, a, &url, &o, Some(timeout))?;
         let status = resp.status();
         let mut headers = IndexMap::new();
@@ -157,6 +174,10 @@ mod imp {
         let url = a.str(0)?;
         let path = a.str(1)?;
         let o = a.opts(2, &["headers", "timeout"])?;
+        if crate::dry::skip(|| format!("download {} -> {}", url, crate::dry::path(&path))) {
+            crate::vfs::made_file(&path, crate::vfs::FROM_THE_NET);
+            return Ok(Value::Str(path));
+        }
         let (method, resp) = send(it, a, &url, &o, o.num("timeout")?)?;
         let status = resp.status();
         if status >= 400 {

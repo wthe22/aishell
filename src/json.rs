@@ -201,7 +201,15 @@ impl<'a> P<'a> {
     }
 }
 
-fn write_str(s: &str, out: &mut String) {
+/// How JSON text is written: pretty-printed with this many spaces, and with everything
+/// outside ASCII as `\uXXXX` (what Python's json.dump does unless told otherwise).
+#[derive(Clone, Copy, Default)]
+pub struct Style {
+    pub indent: Option<usize>,
+    pub ascii: bool,
+}
+
+fn write_str(s: &str, ascii: bool, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -210,14 +218,24 @@ fn write_str(s: &str, out: &mut String) {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
             c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if ascii && (c as u32) >= 0x7f => {
+                // beyond the first 65,536 characters: as two halves, the way JSON has it
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{:04x}", unit));
+                }
+            }
             c => out.push(c),
         }
     }
     out.push('"');
 }
 
-fn write(v: &Value, indent: Option<usize>, level: usize, out: &mut String) -> Result<(), String> {
+fn write(v: &Value, style: Style, level: usize, out: &mut String) -> Result<(), String> {
+    let indent = style.indent;
     if level > 512 {
         return Err("cannot convert to JSON: nesting is too deep (is the value cyclic?)".to_string());
     }
@@ -237,7 +255,7 @@ fn write(v: &Value, indent: Option<usize>, level: usize, out: &mut String) -> Re
             }
             out.push_str(&crate::value::fmt_float(*f));
         }
-        Value::Str(s) => write_str(s, out),
+        Value::Str(s) => write_str(s, style.ascii, out),
         Value::List(l) => {
             let l = l.try_borrow().map_err(|_| "cannot convert a list to JSON while it is being modified".to_string())?;
             if l.is_empty() {
@@ -250,7 +268,7 @@ fn write(v: &Value, indent: Option<usize>, level: usize, out: &mut String) -> Re
                     out.push(',');
                 }
                 nl(out, level + 1);
-                write(x, indent, level + 1, out)?;
+                write(x, style, level + 1, out)?;
             }
             nl(out, level);
             out.push(']');
@@ -267,12 +285,12 @@ fn write(v: &Value, indent: Option<usize>, level: usize, out: &mut String) -> Re
                     out.push(',');
                 }
                 nl(out, level + 1);
-                write_str(k, out);
+                write_str(k, style.ascii, out);
                 out.push(':');
                 if indent.is_some() {
                     out.push(' ');
                 }
-                write(x, indent, level + 1, out)?;
+                write(x, style, level + 1, out)?;
             }
             nl(out, level);
             out.push('}');
@@ -283,7 +301,11 @@ fn write(v: &Value, indent: Option<usize>, level: usize, out: &mut String) -> Re
 }
 
 pub fn to_string(v: &Value, indent: Option<usize>) -> Result<String, String> {
+    to_string_as(v, Style { indent, ascii: false })
+}
+
+pub fn to_string_as(v: &Value, style: Style) -> Result<String, String> {
     let mut out = String::new();
-    write(v, indent, 0, &mut out)?;
+    write(v, style, 0, &mut out)?;
     Ok(out)
 }

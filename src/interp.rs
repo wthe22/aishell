@@ -56,43 +56,39 @@ impl Scope {
         Rc::new(RefCell::new(Scope { vars: Vars::default(), parent }))
     }
 
+    // Both walk outward through the scopes without counting a reference for each step: this
+    // is the most used code of the interpreter. (The chain is as long as blocks and functions
+    // are nested in the source, not as calls are deep.)
     pub fn lookup(scope: &ScopeRef, name: &str) -> Option<Value> {
-        let mut cur = scope.clone();
-        loop {
-            let next = {
-                let s = cur.borrow();
-                if let Some(v) = s.vars.get(name) {
-                    return Some(v.clone());
-                }
-                s.parent.clone()
-            };
-            match next {
-                Some(p) => cur = p,
-                None => return None,
-            }
+        let s = scope.borrow();
+        match s.vars.get(name) {
+            Some(v) => Some(v.clone()),
+            None => s.parent.as_ref().and_then(|p| Scope::lookup(p, name)),
         }
     }
 
     pub fn assign(scope: &ScopeRef, name: &str, value: Value) -> bool {
-        let mut cur = scope.clone();
-        loop {
-            let next = {
-                let mut s = cur.borrow_mut();
-                if let Some(slot) = s.vars.get_mut(name) {
-                    *slot = value;
-                    return true;
-                }
-                s.parent.clone()
-            };
-            match next {
-                Some(p) => cur = p,
-                None => return false,
-            }
+        let mut s = scope.borrow_mut();
+        if let Some(slot) = s.vars.get_mut(name) {
+            // the old value is dropped after the scope is let go of
+            let _old = std::mem::replace(slot, value);
+            drop(s);
+            return true;
+        }
+        match &s.parent {
+            Some(p) => Scope::assign(p, name, value),
+            None => false,
         }
     }
 
     pub fn define(scope: &ScopeRef, name: &str, value: Value) {
-        scope.borrow_mut().vars.insert(name.to_string(), value);
+        let mut s = scope.borrow_mut();
+        match s.vars.get_mut(name) {
+            Some(slot) => *slot = value,
+            None => {
+                s.vars.insert(name.to_string(), value);
+            }
+        }
     }
 
     fn names(scope: &ScopeRef) -> Vec<String> {
@@ -104,6 +100,32 @@ impl Scope {
         }
         out
     }
+}
+
+/// Does a block put names into its own scope? Only `let` and `fn` do.
+fn declares(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| matches!(s.kind, StmtKind::Let(..) | StmtKind::Fn(_)))
+}
+
+/// The scope for the next iteration of a loop. Each iteration has its own, so that a function
+/// made in the body keeps the values of its iteration. But when nothing kept the last one (the
+/// usual case), it is emptied and used again, which saves making one per iteration: the loop
+/// variables keep their place, and what the body declared is forgotten.
+fn loop_scope(last: &mut Option<ScopeRef>, outer: &ScopeRef, vars: &[Pattern]) -> ScopeRef {
+    if let Some(scope) = last {
+        if Rc::strong_count(scope) == 1 {
+            let mut s = scope.borrow_mut();
+            let is_var = |name: &String| vars.iter().any(|p| matches!(p, Pattern::Name(n) if n == name));
+            if s.vars.keys().any(|k| !is_var(k)) {
+                s.vars.retain(|k, _| is_var(k));
+            }
+            drop(s);
+            return scope.clone();
+        }
+    }
+    let scope = Scope::new(Some(outer.clone()));
+    *last = Some(scope.clone());
+    scope
 }
 
 /// How deep calls may nest. The native program runs on a thread with a stack sized for this;
@@ -200,6 +222,11 @@ impl Interp {
     // --------------------------------------------------------- statements
 
     pub fn exec_block(&mut self, stmts: &[Stmt], scope: &ScopeRef) -> Res<Value> {
+        // Only `let` and `fn` put a name into the scope they are in. A block without them needs
+        // no scope of its own, and most blocks inside a loop are such.
+        if !declares(stmts) {
+            return self.exec_stmts(stmts, scope);
+        }
         let inner = Scope::new(Some(scope.clone()));
         self.exec_stmts(stmts, &inner)
     }
@@ -235,12 +262,20 @@ impl Interp {
                 Ok(Value::Null)
             }
             StmtKind::While(cond, body) => {
+                let declares = declares(body);
+                let mut inner: Option<ScopeRef> = None;
                 loop {
                     self.check_deadline().map_err(|c| at(c, s.span))?;
                     if !self.eval_bool(cond, scope, "`while` condition")? {
                         break;
                     }
-                    match self.exec_block(body, scope) {
+                    let result = if declares {
+                        let inner = loop_scope(&mut inner, scope, &[]);
+                        self.exec_stmts(body, &inner)
+                    } else {
+                        self.exec_stmts(body, scope)
+                    };
+                    match result {
                         Ok(_) | Err(Ctl::Continue) => {}
                         Err(Ctl::Break) => break,
                         Err(e) => return Err(e),
@@ -287,8 +322,9 @@ impl Interp {
             };
             let end = if *inclusive { b.saturating_add(1) } else { *b };
             let mut i = *a;
+            let mut inner = None;
             while i < end {
-                if !self.iteration(vars, vec![Value::Int(i)], body, scope, span)? {
+                if !self.iteration(vars, Value::Int(i), None, body, &mut inner, scope, span)? {
                     break;
                 }
                 i += 1;
@@ -297,6 +333,7 @@ impl Interp {
         }
         let it = self.eval(iter, scope)?;
         let two = vars.len() == 2;
+        let mut inner = None;
         match &it {
             Value::List(l) => {
                 let mut i = 0usize;
@@ -308,8 +345,8 @@ impl Interp {
                         }
                         l[i].clone()
                     };
-                    let vals = if two { vec![Value::Int(i as i64), item] } else { vec![item] };
-                    if !self.iteration(vars, vals, body, scope, span)? {
+                    let (first, second) = if two { (Value::Int(i as i64), Some(item)) } else { (item, None) };
+                    if !self.iteration(vars, first, second, body, &mut inner, scope, span)? {
                         break;
                     }
                     i += 1;
@@ -318,8 +355,8 @@ impl Interp {
             Value::Record(r) => {
                 let entries: Vec<(String, Value)> = r.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
                 for (k, v) in entries {
-                    let vals = if two { vec![Value::str(k), v] } else { vec![Value::str(k)] };
-                    if !self.iteration(vars, vals, body, scope, span)? {
+                    let second = if two { Some(v) } else { None };
+                    if !self.iteration(vars, Value::str(k), second, body, &mut inner, scope, span)? {
                         break;
                     }
                 }
@@ -327,8 +364,8 @@ impl Interp {
             Value::Str(s) => {
                 for (i, c) in s.chars().enumerate() {
                     let ch = Value::str(c.to_string());
-                    let vals = if two { vec![Value::Int(i as i64), ch] } else { vec![ch] };
-                    if !self.iteration(vars, vals, body, scope, span)? {
+                    let (first, second) = if two { (Value::Int(i as i64), Some(ch)) } else { (ch, None) };
+                    if !self.iteration(vars, first, second, body, &mut inner, scope, span)? {
                         break;
                     }
                 }
@@ -337,8 +374,8 @@ impl Interp {
                 let mut entries: Vec<(String, String)> = std::env::vars().collect();
                 entries.sort();
                 for (k, v) in entries {
-                    let vals = if two { vec![Value::str(k), Value::str(v)] } else { vec![Value::str(k)] };
-                    if !self.iteration(vars, vals, body, scope, span)? {
+                    let second = if two { Some(Value::str(v)) } else { None };
+                    if !self.iteration(vars, Value::str(k), second, body, &mut inner, scope, span)? {
                         break;
                     }
                 }
@@ -355,10 +392,20 @@ impl Interp {
     }
 
     /// Run one loop iteration. Returns false when the loop should stop.
-    fn iteration(&mut self, vars: &[Pattern], vals: Vec<Value>, body: &Block, scope: &ScopeRef, span: Span) -> Res<bool> {
+    #[allow(clippy::too_many_arguments)]
+    fn iteration(
+        &mut self,
+        vars: &[Pattern],
+        first: Value,
+        second: Option<Value>,
+        body: &Block,
+        inner: &mut Option<ScopeRef>,
+        scope: &ScopeRef,
+        span: Span,
+    ) -> Res<bool> {
         self.check_deadline().map_err(|c| at(c, span))?;
-        let inner = Scope::new(Some(scope.clone()));
-        for (p, v) in vars.iter().zip(vals) {
+        let inner = loop_scope(inner, scope, vars);
+        for (p, v) in vars.iter().zip(std::iter::once(first).chain(second)) {
             self.bind(p, v, &inner).map_err(|c| at(c, span))?;
         }
         match self.exec_stmts(body, &inner) {
@@ -1208,6 +1255,56 @@ impl Interp {
         let names: Vec<String> = stages.iter().map(|s| s.argv[0].clone()).collect();
         let _ = std::io::stdout().flush();
         self.check_deadline()?;
+        if crate::dry::on() {
+            // A dry run starts no program, unless every stage was allowed and no file is written.
+            let mut writes = false;
+            let mut shown = Vec::new();
+            for st in &stages {
+                let mut text = exec::display_argv(&st.argv);
+                if let ErrDest::File(path, append) = &st.stderr {
+                    writes = true;
+                    text.push_str(&format!(" {} {}", if *append { "2>>" } else { "2>" }, crate::dry::path(path)));
+                }
+                shown.push(text);
+            }
+            let mut shown = shown.join(" | ");
+            if let OutDest::File(path, append) = &stdout {
+                writes = true;
+                shown.push_str(&format!(" {} {}", if *append { ">>" } else { ">" }, crate::dry::path(path)));
+            }
+            let allowed = !writes && stages.iter().all(|st| crate::dry::may_run(&st.argv));
+            let no_place = if allowed { crate::dry::no_place_to_run(None) } else { None };
+            if allowed && no_place.is_none() {
+                crate::dry::count_run();
+            } else {
+                // each program is looked up as in a real run, so a name that does not exist still fails
+                for st in &stages {
+                    match exec::resolve(&st.argv[0]) {
+                        Ok(_) => {}
+                        Err(e) if !c.check => {
+                            let code = e.extra.iter().find(|(k, _)| k == "code").map(|(_, v)| v.clone()).unwrap_or(Value::Int(127));
+                            return Ok(result_record(false, code, "", &e.msg));
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+                crate::dry::skip(|| format!("run {}{}", shown, no_place.unwrap_or_default()));
+                // the files its output goes to would be there afterwards
+                for st in &stages {
+                    if let ErrDest::File(path, _) = &st.stderr {
+                        crate::vfs::made_file(path, crate::vfs::FROM_A_PROGRAM);
+                    }
+                }
+                if let OutDest::File(path, _) = &stdout {
+                    crate::vfs::made_file(path, crate::vfs::FROM_A_PROGRAM);
+                }
+                return Ok(match (c.check, c.capture) {
+                    (true, true) => Value::str(""),
+                    (true, false) => Value::Null,
+                    (false, _) => result_record(true, Value::Int(0), "", ""),
+                });
+            }
+        }
         let pipeline =
             Pipeline { stages, stdin, stdout, capture_stderr: c.capture && !c.check, cwd: None, deadline: self.deadline() };
         let outcome = match exec::run_pipeline(pipeline) {

@@ -225,6 +225,29 @@ pub fn table(rows: &[Value], columns: Option<Vec<String>>) -> Result<String, Str
     Ok(out.join("\n"))
 }
 
+/// Has anything been read from stdin yet? What a program is given there may begin with a byte
+/// order mark (Windows PowerShell 5.1 puts one in front of what it pipes): it marks the encoding
+/// and is not part of the text, so the first read drops it, as read() does for a file.
+static STDIN_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn first_read_of_stdin() -> bool {
+    !STDIN_READ.swap(true, std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+/// The next line of stdin with its line ending, or None at the end of input.
+fn stdin_line() -> std::io::Result<Option<String>> {
+    let first = first_read_of_stdin();
+    let mut line = String::new();
+    if std::io::stdin().lock().read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    Ok(Some(if first { without_bom(&line).to_string() } else { line }))
+}
+
 pub fn register(v: &mut Vec<Builtin>) {
     reg!(v, "output", "print", "print(...values)",
         "Print values to stdout, separated by spaces, followed by a newline.\nStrings print as-is; lists and records print in Balm notation (long ones over several lines).\n  print(\"built\", count, \"files\")",
@@ -271,10 +294,9 @@ pub fn register(v: &mut Vec<Builtin>) {
                 eprint!("{}", p);
                 let _ = std::io::stderr().flush();
             }
-            let mut line = String::new();
-            match std::io::stdin().lock().read_line(&mut line) {
-                Ok(0) => Ok(Value::Null),
-                Ok(_) => Ok(Value::str(line.trim_end_matches(['\n', '\r']))),
+            match stdin_line() {
+                Ok(None) => Ok(Value::Null),
+                Ok(Some(line)) => Ok(Value::str(line.trim_end_matches(['\n', '\r']))),
                 Err(e) => err(format!("input(): {}", e)),
             }
         });
@@ -282,9 +304,11 @@ pub fn register(v: &mut Vec<Builtin>) {
         "Read all of stdin as text (for scripts used in a pipeline).\n  let data = from_json(read_stdin())",
         |_it, a| {
             a.arity(0, 0)?;
+            let first = first_read_of_stdin();
             let mut buf = Vec::new();
             std::io::stdin().lock().read_to_end(&mut buf).map_err(|e| Ctl::from(BalmError::new(format!("read_stdin(): {}", e))))?;
-            Ok(Value::str(String::from_utf8_lossy(&buf)))
+            let text = String::from_utf8_lossy(&buf);
+            Ok(Value::str(if first { without_bom(&text) } else { &text }))
         });
     reg!(v, "output", "confirm", "confirm(question) -> bool",
         "Ask a yes/no question (shown on stderr with \" [y/N] \" appended). Returns true for y/yes; false for anything else,\nincluding end of input, so a script run without a terminal takes the safe answer.\n  if confirm(\"Delete build directory?\") { rm(\"build\") }",
@@ -293,8 +317,7 @@ pub fn register(v: &mut Vec<Builtin>) {
             let _ = std::io::stdout().flush();
             eprint!("{} [y/N] ", a.str(0)?);
             let _ = std::io::stderr().flush();
-            let mut line = String::new();
-            let _ = std::io::stdin().lock().read_line(&mut line);
+            let line = stdin_line().ok().flatten().unwrap_or_default();
             Ok(Value::Bool(matches!(line.trim().to_lowercase().as_str(), "y" | "yes")))
         });
     reg!(v, "output", "style", "style(text, styles) -> str",
@@ -499,7 +522,9 @@ pub fn register(v: &mut Vec<Builtin>) {
             if let Some(m) = it.modules.get(&key) {
                 return Ok(m.clone());
             }
-            let text = std::fs::read_to_string(&full).map_err(|e| io_err("import", &p, e))?;
+            // through vfs: in a dry run the file may be one the script itself would have written
+            let bytes = crate::vfs::read(&full.to_string_lossy()).map_err(|e| io_err("import", &p, e))?;
+            let text = String::from_utf8(bytes).map_err(|_| io_err("import", &p, std::io::Error::new(std::io::ErrorKind::InvalidData, "it is not UTF-8 text")))?;
             let (id, src) = add_source(&p, &text);
             let stmts = crate::parser::parse_program(&src, id)?;
             let scope = Scope::new(None);

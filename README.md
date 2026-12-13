@@ -7,7 +7,7 @@ gluing tools together), built so that the script you wrote is the script that ru
 
 - **Commands without quoting pain.** `$ git commit -m {message}` passes `message` as exactly one
   argument, whatever it contains. There is no word splitting. Ever.
-- **Real data.** Numbers, strings, lists, records, functions. JSON and CSV are one call away, so you
+- **Real data.** Numbers, strings, lists, records, functions. JSON, TOML and CSV are one call away, so you
   never need to reach for `jq`, `awk` or Python to finish the job.
 - **Errors stop the script, loudly.** A failing command, a typo in a variable name, a missing file:
   each one stops execution with a message that says what, where, and usually how to fix it.
@@ -106,6 +106,7 @@ balm script.balm arg1 arg2  # run a script; arguments are in the list `args`
 balm -c 'print(1 + 1)'      # run one line of code
 some-command | balm -       # read the script from stdin
 balm --check script.balm    # check syntax without running anything
+balm --dry-run script.balm  # run it, but only list what it would change, delete or start
 ```
 
 Scripts can start with `#!/usr/bin/env balm`, since `#` begins a comment.
@@ -174,6 +175,11 @@ and look up anything else with `balm help <function or word>`. The cheat sheet i
 the binary, so it always matches the version being run, and it cannot drift from the
 implementation: each of its `code  # => value` lines is executed by the test suite. For work on
 Balm itself, [CLAUDE.md](CLAUDE.md) has the map of the repository.
+
+To find out how well that works in practice, Balm can keep a record of its own use, on your
+machine only: `balm feedback "..."` stores a note, and `BALM_LOG=1` logs every run with its
+errors. [agents/](agents/README.md) has the instructions that make a coding agent use Balm in all
+your projects and leave such notes, and a script that turns them into a report.
 
 ## Status and honest limitations
 

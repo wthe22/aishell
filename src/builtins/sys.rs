@@ -217,12 +217,34 @@ pub fn register(v: &mut Vec<Builtin>) {
                 deadline = Some(deadline.map_or(d, |x| x.min(d)));
             }
             let display = exec::display_argv(&argv);
+            let cwd = o.str("cwd")?;
+            if crate::dry::on() {
+                let no_place = if crate::dry::may_run(&argv) { crate::dry::no_place_to_run(cwd.as_deref()) } else { None };
+                if crate::dry::may_run(&argv) && no_place.is_none() {
+                    crate::dry::count_run();
+                } else {
+                    // the program is looked up as in a real run, so a name that does not exist still fails
+                    match exec::resolve(&argv[0]) {
+                        Ok(_) => {}
+                        Err(e) if !check => {
+                            let code = e.extra.iter().find(|(k, _)| k == "code").map(|(_, v)| v.clone()).unwrap_or(Value::Int(127));
+                            return Ok(result_record(false, code, "", &e.msg));
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                    crate::dry::skip(|| match &cwd {
+                        Some(dir) => format!("run {} (in {}){}", display, crate::dry::path(dir), no_place.unwrap_or_default()),
+                        None => format!("run {}{}", display, no_place.unwrap_or_default()),
+                    });
+                    return Ok(result_record(true, Value::Int(0), "", ""));
+                }
+            }
             let pipeline = Pipeline {
                 stages: vec![Stage { argv, env: env_opt(&o)?, stderr: ErrDest::Default }],
                 stdin,
                 stdout: if capture { OutDest::Capture } else { OutDest::Inherit },
                 capture_stderr: capture,
-                cwd: o.str("cwd")?,
+                cwd,
                 deadline,
             };
             let _ = std::io::stdout().flush();
@@ -271,6 +293,23 @@ pub fn register(v: &mut Vec<Builtin>) {
             let o = a.opts(1, &["cwd", "env", "capture"])?;
             let capture = o.bool("capture", false)?;
             let program = exec::resolve(&argv[0])?;
+            if crate::dry::on() {
+                let no_place = if crate::dry::may_run(&argv) { crate::dry::no_place_to_run(o.str("cwd")?.as_deref()) } else { None };
+                if crate::dry::may_run(&argv) && no_place.is_none() {
+                    crate::dry::count_run();
+                } else {
+                    // a handle of a process that already ended well: wait() answers at once
+                    crate::dry::skip(|| format!("start {} (in the background){}", exec::display_argv(&argv), no_place.unwrap_or_default()));
+                    return Ok(Value::Proc(Rc::new(RefCell::new(ProcHandle {
+                        child: None,
+                        pid: 0,
+                        cmd: exec::display_argv(&argv),
+                        out: None,
+                        err: None,
+                        result: Some(result_record(true, Value::Int(0), "", "")),
+                    }))));
+                }
+            }
             let mut cmd = exec::make_command(&program, &argv[1..]);
             if let Some(cwd) = o.str("cwd")? {
                 cmd.current_dir(cwd);
@@ -409,7 +448,7 @@ pub fn register(v: &mut Vec<Builtin>) {
         Ok(Value::Int(std::thread::available_parallelism().map(|n| n.get() as i64).unwrap_or(1)))
     });
     reg!(v, "system", "term_size", "term_size() -> {cols, rows} | null",
-        "Size of the terminal that output goes to, or null when stdout is a file or a pipe.\n  let width = term_size()?.cols ?? 80\n  print(\"-\".repeat(width))",
+        "Size of the terminal that output goes to, or null when stdout is a file or a pipe\n(so `term_size() != null` asks: is a person reading this in a terminal?).\n  let width = term_size()?.cols ?? 80\n  print(\"-\".repeat(width))",
         |_it, a| {
             a.arity(0, 0)?;
             Ok(match crate::term::size() {
@@ -635,7 +674,7 @@ pub fn register(v: &mut Vec<Builtin>) {
             fmt_time(ts, &fmt, true).map(Value::str).map_err(|m| BalmError::new(format!("date_utc(): {}", m)).into())
         });
     reg!(v, "time", "parse_date", "parse_date(text, format?) -> float",
-        "Parse a date/time into seconds since the epoch. Without a format, accepts ISO 8601 / RFC 3339 and\ncommon forms like \"2026-03-01\" or \"2026-03-01 14:05:09\" (local time unless an offset is given).\n  let age_days = (now() - parse_date(\"2026-01-01\")) / 86400",
+        "Parse a date/time into seconds since the epoch. Without a format, accepts ISO 8601 / RFC 3339 and\ncommon forms like \"2026-03-01\" or \"2026-03-01 14:05:09\" (local time unless an offset is given).\nWith a format the text must have exactly that form: parse_date(\"2026/03/01\", \"%Y/%m/%d\").\n  let age_days = (now() - parse_date(\"2026-01-01\")) / 86400",
         |_it, a| {
             a.arity(1, 2)?;
             let text = a.str(0)?;

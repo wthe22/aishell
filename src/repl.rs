@@ -174,6 +174,8 @@ pub fn run() -> i32 {
         let prompt = if buffer.is_empty() { "balm> " } else { "  ... " };
         match rl.readline(prompt) {
             Ok(line) => {
+                // piped in, the first line may begin with a byte order mark
+                let line = builtins::core::without_bom(&line).to_string();
                 let continuing = !buffer.is_empty();
                 if !continuing {
                     let typed = line.trim();

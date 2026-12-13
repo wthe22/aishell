@@ -62,6 +62,7 @@ node web/serve.mjs                        # the playground at http://localhost:8
 | `src/parser.rs`, `src/ast.rs` | recursive-descent parser and the AST                              |
 | `src/interp.rs`         | tree-walking evaluator: scopes, calls, patterns, operators, commands    |
 | `src/exec.rs`           | spawning programs: pipelines, redirects, PATH/PATHEXT lookup, timeouts  |
+| `src/json.rs`, `src/toml.rs` | the JSON reader and writer, and the TOML reader (checked against Python's `tomllib` on a few hundred crate manifests when it was written) |
 | `src/value.rs`, `src/fmt.rs` | values, repr/pretty-printing, comparison; `{x:spec}` formatting    |
 | `src/builtins/*.rs`     | the ~190 built-in functions, registered with `reg!(v, category, name, signature, doc, fn)` |
 | `src/help.rs`           | `balm help`, `cheatsheet`, `tutorial` (embeds `docs/cheatsheet.md` and `docs/tutorial.md`); `Doc::render` styles a text for a terminal |
@@ -69,6 +70,12 @@ node web/serve.mjs                        # the playground at http://localhost:8
 | `src/shell.rs`          | what a session does with one entry: line sugar, the help words, echoing values (`Shell::enter`); shared by the terminal and the playground |
 | `src/repl.rs`           | the terminal around it (not built for WebAssembly): line editor, reading a screen at a time, coloring the typed line |
 | `src/error.rs`          | `BalmError` (msg, kind, span, hint), did-you-mean                       |
+| `src/dry.rs`            | the dry run (`--dry-run`, `--allow`, `BALM_DRY_RUN`): every function that changes something asks `dry::skip()` where it is about to act |
+| `src/vfs.rs`            | the file system as a script sees it: the disk, plus in a dry run what the skipped steps would have changed. Every file function reads through it |
+| `src/journal.rs`        | what Balm writes down about its own use: `balm feedback` notes, and the run log that `BALM_LOG` turns on (both in `~/.balm` or `$BALM_HOME`) |
+| `scripts/usage-report.balm` | turns those two files into a report (see "The usage experiment" below) |
+| `scripts/privacy-check.balm` | run before every commit and push: looks for this machine's paths, names and addresses, and those of the projects in `~/.balm`, in what git would publish |
+| `agents/`               | what makes an agent in another project use Balm and leave notes: the skill (`SKILL.md`, and `recreate.md` for re-creating a script in Balm), the pointer for a global instructions file, how to install them |
 | `tests/run.rs`          | integration tests (see below)                                           |
 | `tests/scripts/*.balm`  | assertion suites; each must exit 0                                      |
 | `tests/errors/*.balm`   | must fail; `# expect: text` lines must appear in stderr, `# exit: N`    |
@@ -78,6 +85,60 @@ node web/serve.mjs                        # the playground at http://localhost:8
 | `editors/`              | syntax highlighting: tree-sitter grammar and the Zed extension (`editors/README.md`) |
 | `web/`                  | the browser playground: `src/lib.rs` (what the WebAssembly module exports), `wasi.js` (files in memory, clock, output, input), `worker.js`, `sw.js` (passes a line typed on the page to a program blocked in `input()`), `playground.js`, `index.html`, `examples/`, `samples/`, `test.mjs`, `serve.mjs` |
 | `.github/workflows/`    | `ci.yml` runs the tests on Windows, Linux and macOS; `pages.yml` publishes the playground on a push to main; `release.yml` builds the downloads from a `v*` tag |
+
+## The usage experiment
+
+Since 2026-12-12 the owner has other AI sessions, in other repositories on this machine, try
+Balm and leave feedback, and "once in a while" starts a session here to evaluate it. Those
+sessions read `agents/skill/SKILL.md`; what they leave is in `~/.balm` (outside this repository
+on purpose):
+
+- `feedback.jsonl`: notes written with `balm feedback "..."`, prefixed `bug:` `friction:`
+  `missing:` `docs:` `good:` `skipped:` `recreated:`.
+- `runs.jsonl`: one line per run where `BALM_LOG=1` is set: mode, exit code, the errors shown,
+  the text of the program, and for a dry run the number of steps it listed.
+- `recreated/<project>/*.balm`: scripts of other projects that a session re-created in Balm
+  when the owner asked for it ("read `<script>` and try to re-create it with balm"), following
+  `agents/skill/recreate.md`.
+
+When asked to evaluate:
+
+```sh
+target/release/balm.exe scripts/usage-report.balm          # what is new since the last --mark
+target/release/balm.exe scripts/usage-report.balm --full   # with each failed program
+target/release/balm.exe scripts/usage-report.balm --mark   # only after the findings are dealt with
+```
+
+1. Read the notes first, then the errors grouped by kind. One note is an anecdote; the same
+   error shape from several sessions is a finding. A program that failed twice before it worked
+   shows what the cheat sheet did not make obvious.
+2. **Reading feedback is safe; running it is not.** A logged program or a command quoted in a
+   note was written for another directory and another state of the machine. What was harmless
+   there can destroy something here: a relative `rm("build")`, a path that exists here with
+   other content, a program that is installed here and was not there. So never run a logged
+   program, a re-created script or a quoted command as it is, and never in the repository it
+   came from. Understand it by reading. Reproduce the problem with a small made-up example in
+   an empty directory under the scratch directory. If the logged program itself has to be seen
+   in motion, run it there with `BALM_DRY_RUN=1`, read the list, and stop: a dry run still
+   reads files and sends GET requests, and it is a preview, not a sandbox.
+3. Fix it the usual way (code, test, docs: cheat sheet first). Often the right fix is a better
+   error hint or one line under `balm cheatsheet gotchas`, not a new feature.
+4. **The log is private and this repository is public.** It holds code and paths from the
+   owner's other projects. Never copy any of it into a commit, a test, a doc, an issue or a
+   release note: write a made-up example that shows the same thing. Before every commit and
+   every push, run `target/release/balm.exe scripts/privacy-check.balm` and fix what it finds.
+5. Tell the owner what you found and changed, then `--mark`. If the installed copy that other
+   sessions run should get the fixes, reinstall it (`cargo install --path . --locked`) and copy
+   `agents/skill/` over the installed skill if it changed: both only when the owner asks
+   or has said to keep them current.
+
+When the owner asks in this repository to re-create a script of another project, follow
+`agents/skill/recreate.md` like any other session would. The Balm version goes to
+`~/.balm/recreated/`, and neither it nor anything of the original comes into this repository.
+
+The tests never touch the real files: `balm_command()` in `tests/run.rs` removes `BALM_LOG` and
+points `BALM_HOME` at a temporary directory. Runs made inside this repository are left out of the
+report unless `--own` is given.
 
 ## The documentation is tested
 
@@ -120,6 +181,19 @@ builtins.md):
   `balm cheatsheet` / `balm help` and a few realistic tasks, and ask for every point of friction.
   The first such run (2026-12-11) solved 6 of 6 tasks and still found a dozen traps, all since
   fixed or documented under `balm cheatsheet gotchas`.
+- **A function that changes something asks the dry run first.** Call `dry::skip(|| ...)` at the
+  place where the change is about to be made, with a line built from the values the change
+  uses, tell `vfs` what the step would have done (`vfs::wrote`, `made_dir`, `removed`, `copied`,
+  `moved`), and return: in a dry run no line after that may be reached. Add the function to
+  `dry_run_lists_what_a_real_run_changes` in `tests/run.rs`, which runs each one dry and for
+  real and compares the list with what changed. The owner's rule: the list is for judging a
+  script, and a real run that changes anything else is a bug in Balm.
+- **A function that looks at the file system asks `vfs`, not `std::fs`** (`vfs::read`, `exists`,
+  `is_dir`, `names`, `what`): otherwise a dry run tells the script about the disk and not about
+  what its own earlier steps did. The first trials with real scripts (2026-12-13) showed why:
+  a file sorter listed a wrong target name, and a script that restored its own backup stopped
+  at the second step. `a_dry_run_sees_its_own_steps` runs such sequences dry and for real and
+  requires the same printed text.
 - **Never test a destructive guard by attacking a real target.** `rm()`'s refusal of home/root/cwd
   is a pure function (`rm_refusal` in `src/builtins/fs.rs`) with unit tests; scripts only try it
   inside their own temp directory.

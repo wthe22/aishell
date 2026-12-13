@@ -126,7 +126,7 @@ pub fn format_value(v: &Value, spec: &str) -> Result<String, String> {
             let f = need_num("%")? * 100.0;
             (
                 if f < 0.0 { "-".into() } else { String::new() },
-                format!("{:.*}%", precision.unwrap_or(0), f.abs()),
+                format!("{:.*}%", precision.unwrap_or(6), f.abs()),
                 true,
             )
         }

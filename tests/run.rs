@@ -8,6 +8,15 @@ fn balm() -> &'static str {
     env!("CARGO_BIN_EXE_balm")
 }
 
+/// The program under test. Whatever this machine has set up for recording Balm's use ($BALM_LOG
+/// and $BALM_HOME, see src/journal.rs) must not apply to the tests: they would fill a real log.
+fn balm_command() -> Command {
+    let mut command = Command::new(balm());
+    command.env_remove("BALM_LOG").env("BALM_HOME", std::env::temp_dir().join("balm-test-home"));
+    command.env_remove("BALM_DRY_RUN").env_remove("BALM_DRY_ALLOW");
+    command
+}
+
 fn scripts(dir: &str) -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(dir);
     let mut files: Vec<PathBuf> = std::fs::read_dir(&root)
@@ -26,7 +35,7 @@ fn passing_scripts() {
     let files = scripts("scripts");
     assert!(!files.is_empty(), "no test scripts found");
     for f in &files {
-        let out = Command::new(balm()).arg(f).env("NO_COLOR", "1").output().expect("failed to start balm");
+        let out = balm_command().arg(f).env("NO_COLOR", "1").output().expect("failed to start balm");
         if !out.status.success() {
             failures.push(format!(
                 "--- {} (exit {:?})\n{}{}",
@@ -40,8 +49,611 @@ fn passing_scripts() {
     assert!(failures.is_empty(), "{} of {} scripts failed:\n{}", failures.len(), files.len(), failures.join("\n"));
 }
 
+/// `balm feedback` keeps a note; with $BALM_LOG every run leaves a line. Both go to $BALM_HOME,
+/// which is a temporary directory here: the real one is never touched.
+#[test]
+fn notes_and_the_run_log() {
+    let root = std::env::temp_dir().join(format!("balm-journal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    let home = root.join("home");
+    let run = |home: &Path, log: Option<&str>, args: &[&str], stdin: &str| {
+        use std::io::Write;
+        let mut command = balm_command();
+        command.args(args).current_dir(root.join("work")).env("BALM_HOME", home).env("NO_COLOR", "1");
+        if let Some(log) = log {
+            command.env("BALM_LOG", log);
+        }
+        let mut child = command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("failed to start balm");
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let lines = |path: PathBuf| -> Vec<String> { std::fs::read_to_string(path).unwrap_or_default().lines().map(str::to_string).collect() };
+    std::fs::write(root.join("work").join("bad.balm"), "let xs = [1, 2]\nprint(xs[5])\n").unwrap();
+
+    // nothing is written down unless somebody asks
+    assert_eq!(run(&home, None, &["-c", "print(1)"], ""), (Some(0), "1\n".to_string(), String::new()));
+    assert_eq!(run(&home, Some("0"), &["bad.balm"], "").0, Some(1));
+    assert!(!home.exists(), "a run without BALM_LOG must not create {}", home.display());
+
+    // notes: from the arguments, or from stdin
+    let (code, out, err) = run(&home, None, &["feedback", "friction:", "no sum()", "for strings"], "");
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(out.starts_with("noted (1 note in ") && out.trim_end().ends_with("feedback.jsonl)"), "{}", out);
+    assert!(run(&home, None, &["feedback"], "two\nlines\n").1.starts_with("noted (2 notes in "));
+    let (code, out, _) = run(&home, None, &["feedback"], "");
+    assert!(code == Some(0) && out.contains("balm feedback <text>") && out.contains("2 notes so far"), "{}", out);
+    let notes = lines(home.join("feedback.jsonl"));
+    assert_eq!(notes.len(), 2);
+    assert!(notes[0].contains(r#""text":"friction: no sum() for strings""#) && notes[0].contains(r#""version":""#), "{}", notes[0]);
+    assert!(notes[1].contains(r#""text":"two\nlines""#) && notes[1].contains(r#""cwd":""#), "{}", notes[1]);
+
+    // the log: one line per run, with what failed and the program that failed
+    assert_eq!(run(&home, Some("1"), &["-c", "print(args)", "a", "b"], "").0, Some(0));
+    let (code, _, err) = run(&home, Some("1"), &["bad.balm", "x"], "");
+    assert!(code == Some(1) && err.contains("index error"), "{}", err);
+    assert_eq!(run(&home, Some("1"), &["help", "nosuchthing"], "").0, Some(1));
+    assert_eq!(run(&home, Some("1"), &["feedback", "a note is not a run"], "").0, Some(0));
+    let log = lines(home.join("runs.jsonl"));
+    assert_eq!(log.len(), 3, "{:?}", log);
+    for (line, parts) in [
+        (&log[0], vec![r#""mode":"code""#, r#""args":2"#, r#""exit":0"#, r#""errors":[]"#, r#""source":"print(args)""#]),
+        (&log[1], vec![r#""mode":"script","target":"bad.balm","args":1"#, r#""exit":1"#, r#""kind":"index""#, r#""at":"bad.balm:2:7","line":"print(xs[5])""#, r#""source":"let xs = [1, 2]\nprint(xs[5])\n""#]),
+        (&log[2], vec![r#""mode":"help","target":"nosuchthing""#, r#""exit":1"#, r#""kind":"help""#]),
+    ] {
+        for part in parts {
+            assert!(line.contains(part), "missing {} in {}", part, line);
+        }
+    }
+    // every line is JSON, and Balm reads its own log
+    let check = "print(read_lines(args[0]).map(from_json).map(r => r.mode).join(\" \"))";
+    let log_file = home.join("runs.jsonl");
+    assert_eq!(run(&home, None, &["-c", check, log_file.to_str().unwrap()], "").1, "code script help\n");
+
+    // $BALM_LOG can name the file
+    let elsewhere = root.join("my-log.jsonl");
+    assert_eq!(run(&home, Some(elsewhere.to_str().unwrap()), &["-c", "exit(3)"], "").0, Some(3));
+    assert!(lines(elsewhere)[0].contains(r#""exit":3"#));
+
+    // a log that cannot be written never changes a run; a note that cannot be kept says so
+    let blocked = root.join("a-file");
+    std::fs::write(&blocked, "not a directory").unwrap();
+    assert_eq!(run(&blocked, Some("1"), &["-c", "print(1)"], ""), (Some(0), "1\n".to_string(), String::new()));
+    let (code, out, err) = run(&blocked, None, &["feedback", "x"], "");
+    assert!(code == Some(1) && out.is_empty() && err.starts_with("balm: cannot write the note to "), "{}", err);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The examples of the browser playground (web/examples) are ordinary Balm programs: each must
 /// run, next to the sample files the page provides (web/samples), with the normal interpreter.
+/// A scratch directory for the dry-run tests: `work` (where programs run) holds a few files,
+/// `tmp` is where the programs' temporary files go.
+struct Lab {
+    root: PathBuf,
+}
+
+impl Lab {
+    fn new(name: &str) -> Lab {
+        let root = std::env::temp_dir().join(format!("balm-{}-{}", name, std::process::id()));
+        let lab = Lab { root };
+        lab.reset();
+        lab
+    }
+
+    fn reset(&self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+        let work = self.root.join("work");
+        std::fs::create_dir_all(work.join("build").join("sub")).unwrap();
+        std::fs::create_dir_all(self.root.join("tmp")).unwrap();
+        std::fs::write(work.join("notes.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(work.join("app.toml"), "version = \"0.1.0\"\n").unwrap();
+        std::fs::write(work.join("build").join("a.o"), "x").unwrap();
+        std::fs::write(work.join("build").join("sub").join("b.o"), "y").unwrap();
+        // an old modification time, so that touch() makes a difference that can be seen
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(work.join("notes.txt")).unwrap().set_modified(old).unwrap();
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String, String) {
+        let mut command = balm_command();
+        command.args(args).current_dir(self.root.join("work")).env("NO_COLOR", "1");
+        for name in ["TMP", "TEMP", "TMPDIR"] {
+            command.env(name, self.root.join("tmp"));
+        }
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let out = command.stdin(std::process::Stdio::null()).output().expect("failed to start balm");
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    }
+
+    /// Everything in the directory: path (relative, with `/`) -> what is there.
+    fn tree(&self) -> std::collections::BTreeMap<String, String> {
+        fn walk(dir: &Path, prefix: &str, out: &mut std::collections::BTreeMap<String, String>) {
+            for entry in std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()) {
+                let name = format!("{}{}", prefix, entry.file_name().to_string_lossy());
+                let meta = entry.metadata().unwrap();
+                #[cfg(unix)]
+                let mode = std::os::unix::fs::PermissionsExt::mode(&meta.permissions());
+                #[cfg(not(unix))]
+                let mode = 0;
+                if meta.is_dir() {
+                    out.insert(name.clone(), format!("dir {:o}", mode));
+                    walk(&entry.path(), &format!("{}/", name), out);
+                } else {
+                    let text = String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap()).into_owned();
+                    out.insert(name, format!("file {:o} {:?} {:?}", mode, meta.modified().unwrap(), text));
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        walk(&self.root, "", &mut out);
+        out
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The lines a dry run reports, without their `dry run: ` prefix.
+fn dry_lines(stderr: &str) -> Vec<String> {
+    stderr.lines().filter_map(|l| l.strip_prefix("dry run: ")).map(str::to_string).collect()
+}
+
+#[test]
+fn dry_run() {
+    let lab = Lab::new("dry");
+    let before = lab.tree();
+    let last = |n: usize| match n {
+        0 => "nothing would have been changed".to_string(),
+        1 => "the 1 step listed above was not carried out".to_string(),
+        n => format!("the {} steps listed above were not carried out", n),
+    };
+
+    // every kind of step is listed and left out; the script goes on as if it had worked, and
+    // later steps find what earlier ones would have done (the copy is of the longer notes.txt,
+    // the directory is deleted with one file less)
+    let program = r#"
+print(write("out/report.txt", "hello\n"))
+append("notes.txt", "three\n")
+mkdir("build")
+mkdir("fresh/dir")
+print(cp("notes.txt", "backup/"))
+print(edit("app.toml", '0.1.0', '0.2.0'))
+print(mv("app.toml", "conf/app.toml"))
+mv("build/a.o", "objects/")
+print(rm("build"), rm("nothing-here"), rm("build"))
+touch("notes.txt")
+touch("new.txt")
+write_json("data.json", {a: 1})
+$ balm --version
+print("[{$(balm --version)}]")
+print($?(balm -c 'exit(3)'))
+$ balm --version > log.txt
+$ balm --version 2>> err.txt | balm -c 'print(1)'
+let p = spawn(["balm", "--version"])
+print(wait(p).ok, is_running(p), kill(p))
+print(run(["balm", "--version"], {cwd: ".."}).out == "")
+print($?(no-such-program-xyz --flag).code)
+print("end")
+"#;
+    for option in ["--dry-run", "-n"] {
+        let (code, out, err) = lab.run(&[option, "-c", program], &[]);
+        assert_eq!(code, Some(0), "{}", err);
+        assert_eq!(
+            out,
+            "out/report.txt\nbackup/notes.txt\n1\nconf/app.toml\ntrue false false\n[]\n{ok: true, code: 0, out: \"\", err: \"\"}\ntrue false false\ntrue\n127\nend\n"
+        );
+        let lines = dry_lines(&err);
+        let expected = [
+            "write out/report.txt (6 bytes, new file)",
+            "append to notes.txt (6 bytes)",
+            "create directory fresh/dir",
+            "copy notes.txt -> backup/notes.txt (file, 14 bytes)",
+            "edit app.toml (1 replacement)",
+            "move app.toml -> conf/app.toml (file, 18 bytes)",
+            "move build/a.o -> objects/a.o (file, 1 byte)",
+            "delete build (directory, 1 file)",
+            "touch notes.txt",
+            "write new.txt (0 bytes, new file)",
+            "write data.json (13 bytes, new file)",
+            "run balm --version",
+            "run balm --version",
+            "run balm -c 'exit(3)'",
+            "run balm --version > log.txt",
+            "run balm --version 2>> err.txt | balm -c 'print(1)'",
+            "start balm --version (in the background)",
+        ];
+        assert_eq!(&lines[..expected.len()], &expected[..], "{}", err);
+        assert!(lines[expected.len()].starts_with("run balm --version (in "), "{}", err);
+        assert!(lines.last().unwrap().starts_with(&format!("{} (paths are relative to ", last(18))), "{}", err);
+        assert_eq!(lines.len(), expected.len() + 2);
+        assert_eq!(lab.tree(), before, "a dry run changed something");
+    }
+
+    // $BALM_DRY_RUN=1 does the same without the option
+    let (code, out, err) = lab.run(&["-c", "print(rm(\"notes.txt\"))"], &[("BALM_DRY_RUN", "1")]);
+    assert_eq!((code, out.as_str()), (Some(0), "true\n"));
+    assert_eq!(dry_lines(&err)[0], "delete notes.txt (file, 8 bytes)");
+    assert_eq!(lab.run(&["-c", "print(rm(\"notes.txt\"))"], &[("BALM_DRY_RUN", "0")]).2, "");
+    lab.reset(); // that one was real
+    let before = lab.tree();
+
+    // a program that only reads has nothing to list; help and syntax checks are not runs
+    assert_eq!(lab.run(&["-n", "-c", "print(len(read(\"notes.txt\")))"], &[]), (Some(0), "8\n".to_string(), format!("dry run: {}\n", last(0))));
+    let (code, out, err) = lab.run(&["--dry-run", "help", "rm"], &[]);
+    assert!(code == Some(0) && out.starts_with("rm(path) -> bool") && err.is_empty(), "{}{}", out, err);
+
+    // what cannot work fails as in a real run: a program that does not exist, a refused deletion
+    let (code, _, err) = lab.run(&["-n", "-c", "$ no-such-program-xyz"], &[]);
+    assert!(code == Some(127) && err.contains("command not found: no-such-program-xyz"), "{}", err);
+    let (code, _, err) = lab.run(&["-n", "-c", "$ cd build"], &[]);
+    assert!(code == Some(127) && err.contains("cd(\"path\")"), "{}", err);
+    let (code, _, err) = lab.run(&["-n", "-c", "rm(\".\")"], &[]);
+    assert!(code == Some(1) && err.contains("refusing to delete") && err.contains(&last(0)), "{}", err);
+    let (code, _, err) = lab.run(&["-n", "-c", "cp(\"nothing-here\", \"x\")"], &[]);
+    assert!(code == Some(1) && err.contains("cannot copy 'nothing-here'"), "{}", err);
+
+    // a copy or a move onto something says what is in the way
+    let (_, _, err) = lab.run(&["-n", "-c", "cp(\"notes.txt\", \"app.toml\")\nmv(\"notes.txt\", \"build/\")\nmv(\"app.toml\", \"build/a.o\")"], &[]);
+    assert_eq!(
+        dry_lines(&err)[..3],
+        [
+            "copy notes.txt -> app.toml (file, 8 bytes; replaces 18 bytes)",
+            "move notes.txt -> build/notes.txt (file, 8 bytes)",
+            "move app.toml -> build/a.o (file, 8 bytes; replaces 1 byte)"
+        ],
+        "{}",
+        err
+    );
+
+    // what the script itself would have written is there for its later steps...
+    let (code, out, _) = lab.run(&["-n", "-c", "write(\"x.txt\", \"a\")\nprint(read(\"x.txt\"))"], &[]);
+    assert_eq!((code, out.as_str()), (Some(0), "a\n"));
+    // ...but not what a program would have made: that step fails, and the error says what kind of run this is
+    let (code, _, err) = lab.run(&["-n", "-c", "$ balm -c 'write(\"x.txt\", \"a\")'\nprint(read(\"x.txt\"))"], &[]);
+    assert!(code == Some(1) && err.contains("cannot read 'x.txt'"), "{}", err);
+    assert!(err.contains("note: this is a dry run. The 1 step before this was only listed, not carried out"), "{}", err);
+    let (_, _, err) = lab.run(&["-c", "print(read(\"x.txt\"))"], &[]);
+    assert!(!err.contains("dry run"), "{}", err);
+
+    // --allow: commands that begin with these words really run (and a Balm among them is a dry run too)
+    let program = "print(\"[{$(balm -c 'print(40 + 2)')}] [{$(balm --version)}]\")\n$ balm -c 'write(\"by-child.txt\", \"x\")'\n$ balm -c 'print(1)' > log.txt\n";
+    let (code, out, err) = lab.run(&["--dry-run", "--allow", "balm -c", "-c", program], &[]);
+    assert_eq!((code, out.as_str()), (Some(0), "[42] []\n"), "{}", err);
+    assert_eq!(
+        dry_lines(&err)[..3],
+        ["run balm --version", "write by-child.txt (1 byte, new file)", "run balm -c 'print(1)' > log.txt"],
+        "{}",
+        err
+    );
+    assert!(dry_lines(&err)[3].starts_with(&format!("{}; 2 allowed commands really ran", last(2))), "{}", err);
+    assert_eq!(dry_lines(&err).len(), 4, "{}", err);
+    assert_eq!(lab.tree(), before);
+    let (code, _, err) = lab.run(&["--allow", "balm -c", "-c", "print(1)"], &[]);
+    assert!(code == Some(2) && err.contains("--allow only means something in a dry run"), "{}", err);
+    let (code, _, err) = lab.run(&["--dry-run", "--allow"], &[]);
+    assert!(code == Some(2) && err.contains("--allow needs the first words of a command"), "{}", err);
+
+    // requests: reading goes out as usual, anything else is listed (nothing listens on port 9)
+    if cfg!(feature = "net") {
+        let program = "print(fetch(\"http://127.0.0.1:9/x\", {json: {a: 1}}).ok)\nprint(download(\"http://127.0.0.1:9/f.zip\", \"vendor/f.zip\"))\nprint(try { fetch(\"http://127.0.0.1:9/x\", {timeout: 2}) } catch e { e.kind })";
+        let (code, out, err) = lab.run(&["-n", "-c", program], &[]);
+        assert_eq!((code, out.as_str()), (Some(0), "true\nvendor/f.zip\nnet\n"), "{}", err);
+        assert_eq!(
+            dry_lines(&err)[..2],
+            ["send POST http://127.0.0.1:9/x", "download http://127.0.0.1:9/f.zip -> vendor/f.zip"],
+            "{}",
+            err
+        );
+    }
+
+    // the run log says that it was a dry run, and how many steps it listed
+    let log = lab.root.join("runs.jsonl");
+    lab.run(&["-n", "-c", "rm(\"notes.txt\")\nrm(\"app.toml\")"], &[("BALM_LOG", log.to_str().unwrap())]);
+    lab.run(&["-c", "print(1)"], &[("BALM_LOG", log.to_str().unwrap())]);
+    let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+    assert!(lines[0].contains(r#""dry_run":2"#) && !lines[1].contains("dry_run"), "{:?}", lines);
+}
+
+/// The promise of a dry run: its list is what a real run changes. Each program is run twice in
+/// the same starting state, dry and for real, and the list is compared with what really changed.
+#[test]
+fn dry_run_lists_what_a_real_run_changes() {
+    let lab = Lab::new("dry-real");
+    let root = lab.root.to_string_lossy().replace('\\', "/");
+
+    // The paths one report line names, relative to the lab: `tmp/...` or `work/...`.
+    let named = |line: &str| -> Vec<String> {
+        let line = match line.rfind(" (") {
+            Some(i) if line.ends_with(')') => &line[..i],
+            _ => line,
+        };
+        let place = |path: &str| -> String {
+            let path = path.replace('\\', "/");
+            let inside = path.len() > root.len() && path[..root.len()].eq_ignore_ascii_case(&root);
+            let rel = if inside { path[root.len() + 1..].to_string() } else { format!("work/{}", path) };
+            // temporary names differ from run to run
+            match rel.strip_prefix("tmp/balm-") {
+                Some(rest) => format!("tmp/balm-X{}", rest.find('/').map(|i| &rest[i..]).unwrap_or("")),
+                None => rel,
+            }
+        };
+        if let Some(command) = line.strip_prefix("run ") {
+            // a command: only the files its output is sent to are known
+            let words: Vec<&str> = command.split(' ').collect();
+            return words.windows(2).filter(|w| [">", ">>", "2>", "2>>"].contains(&w[0])).map(|w| place(w[1])).collect();
+        }
+        for verb in ["write ", "append to ", "create directory ", "create temporary directory ", "create temporary file ", "delete ", "touch ", "edit "] {
+            if let Some(path) = line.strip_prefix(verb) {
+                return vec![place(path)];
+            }
+        }
+        if let Some(rest) = line.strip_prefix("chmod ") {
+            return vec![place(rest.split_once(' ').unwrap().1)];
+        }
+        if let Some((from, to)) = line.strip_prefix("copy ").and_then(|r| r.split_once(" -> ")) {
+            let _ = from;
+            return vec![place(to)];
+        }
+        if let Some((from, to)) = line.strip_prefix("move ").and_then(|r| r.split_once(" -> ")) {
+            return vec![place(from), place(to)];
+        }
+        panic!("a report line this test does not know: {}", line);
+    };
+    let normal = |tree: std::collections::BTreeMap<String, String>| -> std::collections::BTreeMap<String, String> {
+        tree.into_iter()
+            .map(|(path, what)| match path.strip_prefix("tmp/balm-") {
+                Some(rest) => (format!("tmp/balm-X{}", rest.find('/').map(|i| &rest[i..]).unwrap_or("")), what),
+                None => (path, what),
+            })
+            .collect()
+    };
+
+    // (the program, how many steps a dry run lists)
+    let mut programs = vec![
+        ("write(\"out/deep/report.txt\", \"hello\\n\")", 1),
+        ("write(\"notes.txt\", \"replaced\")", 1),
+        ("append(\"notes.txt\", \"three\\n\")\nappend(\"fresh.log\", \"x\\n\")", 2),
+        ("write_lines(\"lines.txt\", [\"a\", \"b\"])\nwrite_json(\"data.json\", {a: 1})", 2),
+        ("mkdir(\"fresh/dir\")\nmkdir(\"build\")", 1),
+        ("rm(\"build\")\nrm(\"notes.txt\")\nrm(\"nothing-here\")", 2),
+        ("cp(\"notes.txt\", \"backup/\")\ncp(\"build\", \"dist/build\")\ncp(\"notes.txt\", \"app.toml\")", 3),
+        ("mv(\"app.toml\", \"conf/app.toml\")\nmv(\"build\", \"old/\")", 2),
+        ("touch(\"notes.txt\")\ntouch(\"new.txt\")", 2),
+        ("edit(\"app.toml\", '0.1.0', '0.2.0')", 1),
+        ("let t = tempdir()\nwrite(\"{t}/x.txt\", \"data\")", 2),
+        ("tempfile(\".json\")", 1),
+        ("$ balm --version > log.txt\n$ balm --version &>> all.txt", 2),
+        ("print(read(\"notes.txt\"), ls(\"build\"), exists(\"x\"), glob(\"**/*.o\"), stat(\"app.toml\").size)\ncd(\"build\")\nenv.X = \"1\"", 0),
+    ];
+    if cfg!(unix) {
+        programs.push(("chmod(\"notes.txt\", \"600\")\nchmod(\"app.toml\", \"+x\")", 2));
+    }
+
+    for (program, steps) in programs {
+        lab.reset();
+        let before = normal(lab.tree());
+        let (code, printed_dry, err) = lab.run(&["--dry-run", "-c", program], &[]);
+        assert_eq!(code, Some(0), "dry run of:\n{}\n{}", program, err);
+        assert_eq!(normal(lab.tree()), before, "the dry run changed something:\n{}", program);
+        let mut lines = dry_lines(&err);
+        lines.pop(); // the last line is the summary
+        assert_eq!(lines.len(), steps, "steps listed for:\n{}\n{}", program, err);
+        let listed: Vec<String> = lines.iter().flat_map(|l| named(l)).collect();
+
+        let (code, printed, err) = lab.run(&["-c", program], &[]);
+        assert_eq!((code, err.as_str()), (Some(0), ""), "real run of:\n{}", program);
+        assert_eq!(printed_dry, printed, "the dry run printed something else than the real run:\n{}", program);
+        let after = normal(lab.tree());
+        let changed: Vec<&String> =
+            before.keys().chain(after.keys()).filter(|path| before.get(*path) != after.get(*path)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+
+        let under = |path: &str, top: &str| path == top || path.starts_with(&format!("{}/", top));
+        for path in &changed {
+            // a directory made on the way to a listed path comes with that path
+            let made_on_the_way = |top: &String| !before.contains_key(*path) && after[*path].starts_with("dir") && under(top, path);
+            assert!(
+                listed.iter().any(|top| under(path, top) || made_on_the_way(top)),
+                "the real run changed {} but the dry run did not list it:\n{}\nlisted: {:?}",
+                path,
+                program,
+                listed
+            );
+        }
+        for top in &listed {
+            assert!(
+                changed.contains(&top),
+                "the dry run listed {} but the real run did not change it:\n{}\nchanged: {:?}",
+                top,
+                program,
+                changed
+            );
+        }
+    }
+}
+
+/// A dry run remembers its own steps: a later step finds what an earlier one would have made,
+/// moved or deleted. So a program that reads back what it wrote prints the same in a dry run as
+/// in a real one, lists every step, and still changes nothing.
+#[test]
+fn a_dry_run_sees_its_own_steps() {
+    let lab = Lab::new("dry-own");
+    // (the program, how many steps a dry run lists)
+    let mut programs = vec![
+        // written, copied, added to, read back; a directory is made once
+        (
+            r#"mkdir("out")
+write("out/a.txt", "A")
+mkdir("out")
+cp("out/a.txt", "out/b.txt")
+append("out/b.txt", "B")
+append("out/b.txt", "C")
+print(read("out/b.txt"), ls("out"), exists("out/a.txt"), is_file("out/b.txt"), is_dir("out"), stat("out/b.txt").size, stat("out").type)
+print(walk("."), glob("out/*.txt"), glob("**/b.*"))"#,
+            5,
+        ),
+        // deleted is gone, also for the second rm; what is made again there is empty
+        (
+            r#"rm("build/a.o")
+print(exists("build/a.o"), ls("build"), glob("build/**/*.o"), walk("build"))
+rm("build")
+print(exists("build"), is_dir("build"), try { ls("build") } catch e { e.kind }, try { read("build/sub/b.o") } catch e { e.kind })
+print(rm("build"), try { stat("build") } catch e { e.kind })
+mkdir("build")
+print(ls("build"), exists("build/sub/b.o"))
+write("build/new.o", "n")
+print(ls("build"), read("build/new.o"))"#,
+            4,
+        ),
+        // the next free name, as a file sorter picks it; a directory emptied by moves can go
+        (
+            r#"for f in ["notes.txt", "app.toml", "build/a.o", "build/sub/b.o"] {
+    let n = 0
+    let target = "sorted/item.txt"
+    while exists(target) {
+        n += 1
+        target = "sorted/item_{n}.txt"
+    }
+    mv(f, target)
+}
+print(ls("sorted"), exists("notes.txt"), read("sorted/item_3.txt"))
+for d in ["build/sub", "build"] {
+    if ls(d).is_empty() { rm(d) }
+}
+print(exists("build"), ls("."))"#,
+            6,
+        ),
+        // a backup made, put back, and the file rewritten from it
+        (
+            r#"if !exists("notes.bak") { cp("notes.txt", "notes.bak") }
+cp("notes.bak", "notes.txt")
+write("notes.txt", read("notes.bak").upper())
+print(read("notes.txt"), read_lines("notes.bak"), hash_file("notes.bak") == hash("one\ntwo\n"), hash_file("notes.txt", {length: 3}) == hash("ONE"))
+if !exists("notes.bak") { cp("notes.txt", "notes.bak") }"#,
+            3,
+        ),
+        // a directory moved with what is in it, and a part of it moved on
+        (
+            r#"mv("build", "old/build")
+print(walk("old"), read("old/build/a.o"), exists("build"), glob("**/*.o"), is_dir("old"))
+mv("old/build/sub", "sub2")
+print(walk("old", {dirs: true}), walk("sub2"), read("sub2/b.o"))
+cp("old", "copy")
+rm("old")
+print(walk("copy"), exists("old"), read("copy/build/a.o"))
+mv("copy/build/a.o", "copy/build/A.O")
+print(ls("copy/build"))"#,
+            5,
+        ),
+        // edited and rewritten files read as they would be
+        (
+            r#"edit("app.toml", '0.1.0', '0.2.0')
+print(read_toml("app.toml").version)
+write_json("d/x.json", {a: [1, 2]})
+print(read_json("d/x.json").a)
+write_lines("notes.txt", read_lines("notes.txt").reverse())
+print(read("notes.txt"), grep("tw", "notes.txt").map(m => m.line), grep("0\\.2", ".").map(m => m.file))
+touch("empty.txt")
+print(read("empty.txt") == "", stat("empty.txt").size)"#,
+            4,
+        ),
+        // cd into a directory that an earlier step makes
+        (
+            r#"mkdir("gen/deep")
+cd("gen/deep")
+write("x.txt", "x")
+print(cwd().ends_with("work/gen/deep"), ls("."), abspath("x.txt").ends_with("work/gen/deep/x.txt"), exists("../../notes.txt"), read("../../notes.txt"))
+cd("..", () => {
+    print(cwd().ends_with("work/gen"), ls("."), glob("**/*.txt"), relpath("deep/x.txt"))
+})
+print(cwd().ends_with("work/gen/deep"))
+cd("../..")
+print(cwd().ends_with("work"), ls("gen/deep"), exists("notes.txt"))
+print(try { cd("gen/nowhere") } catch e { e.kind })"#,
+            2,
+        ),
+        // a temporary directory
+        (
+            r#"let t = tempdir()
+write("{t}/a.txt", "1")
+print(ls(t).map(basename), read("{t}/a.txt"), is_dir(t))
+let f = tempfile(".json")
+print(read(f) == "", exists(f))"#,
+            3,
+        ),
+        // what a program would write is there, though not readable
+        ("$ balm --version > v.txt\nprint(exists(\"v.txt\"), is_file(\"v.txt\"), ls(\".\").contains(\"v.txt\"))", 1),
+    ];
+    if cfg!(unix) {
+        programs.push(("write(\"run.sh\", \"echo hi\")\nchmod(\"run.sh\", \"+x\")\nprint(exists(\"run.sh\"))", 2));
+    }
+    for (program, steps) in programs {
+        lab.reset();
+        let before = lab.tree();
+        let (code, printed_dry, err) = lab.run(&["--dry-run", "-c", program], &[]);
+        assert_eq!(code, Some(0), "dry run of:\n{}\n{}", program, err);
+        assert_eq!(lab.tree(), before, "the dry run changed something:\n{}", program);
+        let mut lines = dry_lines(&err);
+        lines.pop(); // the last line is the summary
+        assert_eq!(lines.len(), steps, "steps listed for:\n{}\n{}", program, err);
+
+        let (code, printed, err) = lab.run(&["-c", program], &[]);
+        assert_eq!((code, err.as_str()), (Some(0), ""), "real run of:\n{}", program);
+        assert_eq!(printed_dry, printed, "the dry run printed something else than the real run:\n{}", program);
+        assert_ne!(lab.tree(), before, "the real run changed nothing:\n{}", program);
+    }
+
+    // a module the script writes can be imported
+    lab.reset();
+    let program = "write_lines(\"m.balm\", ['let n = 41', 'fn up(x) { return x + 1 }'])\nlet m = import(\"m.balm\")\nprint(m.up(m.n))";
+    std::fs::write(lab.root.join("work").join("main.balm"), program).unwrap();
+    let (code, out, err) = lab.run(&["--dry-run", "main.balm"], &[]);
+    assert_eq!((code, out.as_str()), (Some(0), "42\n"), "{}", err);
+    assert!(!lab.root.join("work").join("m.balm").exists());
+
+    // An allowed program really runs, but not "in" a directory that is not there yet: it would
+    // run somewhere else and answer for the wrong place.
+    lab.reset();
+    let program = "print(\"[{$(balm -c 'print(cwd().ends_with(\"work\"))')}]\")\nmkdir(\"gen\")\ncd(\"gen\")\nprint(\"[{$(balm -c 'print(1)')}]\")\nprint(run([\"balm\", \"-c\", \"print(1)\"]).out == \"\")\ncd(\"..\")\nprint(\"[{$(balm -c 'print(2)')}]\")\nprint(run([\"balm\", \"-c\", \"print(3)\"], {cwd: \"gen\"}).out == \"\", run([\"balm\", \"-c\", \"print(3)\"], {cwd: \"build\"}).out)";
+    let (code, out, err) = lab.run(&["--dry-run", "--allow", "balm -c", "-c", program], &[]);
+    assert_eq!((code, out.replace("\r\n", "\n").as_str()), (Some(0), "[true]\n[]\ntrue\n[2]\ntrue 3\n"), "{}", err);
+    let lines = dry_lines(&err);
+    assert_eq!(
+        lines[..4],
+        [
+            "create directory gen",
+            "run balm -c 'print(1)' (allowed, but not started: gen is only there in a real run)",
+            "run balm -c 'print(1)' (allowed, but not started: gen is only there in a real run)",
+            "run balm -c 'print(3)' (in gen) (allowed, but not started: gen is only there in a real run)",
+        ],
+        "{}",
+        err
+    );
+
+    // what only a real run can know is said, not guessed
+    lab.reset();
+    let (code, _, err) = lab.run(&["--dry-run", "-c", "$ balm --version > v.txt\nprint(read(\"v.txt\"))"], &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("io error: cannot read 'v.txt': this is a dry run, and only a real run can tell what is in it (a program would write it)"), "{}", err);
+    // a file of a size that is not kept in memory is known by its size
+    let big = "let block = \"x\".repeat(1024 * 1024)\nfor i in range(70) { append(\"big.bin\", block) }\nprint(stat(\"big.bin\").size, exists(\"big.bin\"))\nprint(try { read(\"big.bin\") } catch e { e.msg })";
+    let (code, out, err) = lab.run(&["--dry-run", "-c", big], &[]);
+    assert_eq!(code, Some(0), "{}", err);
+    assert_eq!(out.replace("\r\n", "\n"), "73400320 true\ncannot read 'big.bin': this is a dry run, and only a real run can tell what is in it (it is larger than a dry run keeps in memory)\n");
+    assert!(!lab.root.join("work").join("big.bin").exists());
+}
+
 #[test]
 fn playground_examples() {
     let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
@@ -61,7 +673,7 @@ fn playground_examples() {
         for sample in std::fs::read_dir(web.join("samples")).expect("cannot read web/samples").filter_map(|e| e.ok()) {
             std::fs::copy(sample.path(), work.join(sample.file_name())).unwrap();
         }
-        let out = Command::new(balm())
+        let out = balm_command()
             .arg(example)
             .current_dir(&work)
             .env("NO_COLOR", "1")
@@ -91,7 +703,7 @@ fn error_messages() {
         let expects: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("# expect: ")).collect();
         let exit: Option<i32> = text.lines().find_map(|l| l.strip_prefix("# exit: ")).map(|s| s.trim().parse().unwrap());
         assert!(!expects.is_empty(), "{} has no `# expect:` line", f.display());
-        let out = Command::new(balm()).arg(f).env("NO_COLOR", "1").output().expect("failed to start balm");
+        let out = balm_command().arg(f).env("NO_COLOR", "1").output().expect("failed to start balm");
         let stderr = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
         if out.status.success() {
             failures.push(format!("--- {}: expected a failure, but it exited 0", f.display()));
@@ -114,7 +726,7 @@ fn error_messages() {
 #[test]
 fn command_line() {
     let run = |args: &[&str]| {
-        let out = Command::new(balm()).args(args).env("NO_COLOR", "1").output().expect("failed to start balm");
+        let out = balm_command().args(args).env("NO_COLOR", "1").output().expect("failed to start balm");
         (out.status.code(), String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), String::from_utf8_lossy(&out.stderr).to_string())
     };
     let (code, out, _) = run(&["-c", "print(1 + 1, args)", "a", "b c"]);
@@ -164,7 +776,7 @@ fn command_line() {
     // Help is plain text when piped (above) and styled for a person in a terminal. FORCE_COLOR asks
     // for the terminal version: code is highlighted instead of fenced, and the words are unchanged.
     let styled = |args: &[&str]| {
-        let out = Command::new(balm()).args(args).env_remove("NO_COLOR").env("FORCE_COLOR", "1").output().expect("failed to start balm");
+        let out = balm_command().args(args).env_remove("NO_COLOR").env("FORCE_COLOR", "1").output().expect("failed to start balm");
         String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
     };
     let colored = styled(&["cheatsheet", "values"]);
@@ -209,11 +821,38 @@ fn command_line() {
     assert_eq!((code, out.as_str()), (Some(3), "main\nb\na\n"));
 }
 
+/// Windows PowerShell 5.1 puts a byte order mark in front of what it pipes into a program. It
+/// says how the text is encoded and is not part of the answer, the text or the script.
+#[test]
+fn a_byte_order_mark_on_stdin_is_dropped() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let piped = |args: &[&str], stdin: &str| {
+        let mut child = balm_command().args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("failed to start balm");
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"))
+    };
+    let (_, out, err) = piped(&["-c", "print(repr(input()), repr(input()), repr(input()))"], "\u{feff}Y\nsecond\n");
+    assert_eq!(out, "\"Y\" \"second\" null\n", "{}", err);
+    // only at the very start: later it is text like any other
+    let (_, out, _) = piped(&["-c", "print(len(input()), len(input()))"], "a\n\u{feff}b\n");
+    assert_eq!(out, "1 2\n");
+    let (_, out, _) = piped(&["-c", "print(repr(read_stdin()))"], "\u{feff}all of it\n");
+    assert_eq!(out, "\"all of it\\n\"\n");
+    let (_, out, _) = piped(&["-c", "print(confirm(\"sure?\"))"], "\u{feff}yes\n");
+    assert_eq!(out, "true\n");
+    let (code, out, err) = piped(&["-"], "\u{feff}print(\"a script\")\n");
+    assert_eq!((code, out.as_str()), (Some(0), "a script\n"), "{}", err);
+    let (code, out, err) = piped(&["-i"], "\u{feff}1 + 1\n");
+    assert!(code == Some(0) && out.trim_end().ends_with("\n2"), "{}{}", out, err);
+}
+
 /// Type these lines into the interactive shell; returns (exit code, stdout, stderr).
 fn shell(lines: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String, String) {
     use std::io::Write;
     use std::process::Stdio;
-    let mut child = Command::new(balm())
+    let mut child = balm_command()
         .arg("-i")
         .env("NO_COLOR", "1")
         .env("BALM_HISTORY", "")
@@ -284,7 +923,8 @@ fn reading_a_screen_at_a_time() {
     assert!(out.contains(&format!("{}4. Every failure", note(8, 20))), "{}", out);
     assert!(out.contains(&format!("{}2\n   `push pop insert remove`", note(16, 20))), "{}", out);
     assert!(out.contains("a function returns its last expression.\nGotchas\n-------\n"), "{}", out);
-    assert!(out.contains(&format!("{}split(text, sep?, limit?) -> list\n", note(8, 29))), "{}", out);
+    // the gotchas grow with every finding, so their length is not pinned here: q stopped after 8 lines
+    assert!(notes[2].starts_with("-- 8 of ") && out.contains(&format!("{}\nsplit(text, sep?, limit?) -> list\n", notes[2])), "{}", out);
     assert!(out.contains("[Strings]  Also as a method: text.split(sep?, limit?)\n3. Strings\n----------\n"), "{}", out);
     assert!(out.ends_with("5\n"), "{}", out);
     // BALM_PAGE=0 turns it off
@@ -324,7 +964,7 @@ fn interactive_shell() {
 
 #[test]
 fn every_builtin_is_documented() {
-    let out = Command::new(balm()).args(["help", "--markdown"]).output().expect("failed to start balm");
+    let out = balm_command().args(["help", "--markdown"]).output().expect("failed to start balm");
     let md = String::from_utf8_lossy(&out.stdout);
     assert!(md.contains("### split"));
     let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs").join("builtins.md");
@@ -539,7 +1179,7 @@ fn documentation_examples() {
                 paths.push(path);
             }
             checked += spans.len();
-            let check = Command::new(balm()).arg("--check").args(&paths).env("NO_COLOR", "1").output().unwrap();
+            let check = balm_command().arg("--check").args(&paths).env("NO_COLOR", "1").output().unwrap();
             if !check.status.success() {
                 failures.push(format!("--- {}: code in a `Balm` table column does not parse\n{}", name, String::from_utf8_lossy(&check.stderr)));
             }
@@ -551,7 +1191,7 @@ fn documentation_examples() {
             }
             let script = work.join("example.balm");
             std::fs::write(&script, &block.text).unwrap();
-            let check = Command::new(balm()).arg("--check").arg(&script).env("NO_COLOR", "1").output().unwrap();
+            let check = balm_command().arg("--check").arg(&script).env("NO_COLOR", "1").output().unwrap();
             checked += 1;
             if !check.status.success() {
                 failures.push(format!("--- {}:{}: does not parse\n{}", name, block.line, String::from_utf8_lossy(&check.stderr)));
@@ -565,7 +1205,7 @@ fn documentation_examples() {
             let run_dir = work.join("run");
             let _ = std::fs::remove_dir_all(&run_dir);
             std::fs::create_dir_all(&run_dir).unwrap();
-            let mut command = Command::new(balm());
+            let mut command = balm_command();
             if let Some((rewritten, json)) = &claimed {
                 let claims_file = work.join("claims.json");
                 std::fs::write(&script, rewritten).unwrap();

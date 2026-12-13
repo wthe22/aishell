@@ -2,7 +2,7 @@
 // that lives in memory, clocks, random numbers, environment variables and an output stream.
 // It has no access to anything outside the page. Used by worker.js, and by test.mjs under Node.
 
-const ERRNO = { SUCCESS: 0, BADF: 8, EXIST: 20, INVAL: 28, ISDIR: 31, NOENT: 44, NOTDIR: 54, NOTEMPTY: 55, NOTSUP: 58 };
+const ERRNO = { SUCCESS: 0, BADF: 8, EXIST: 20, INVAL: 28, ISDIR: 31, NOENT: 44, NOTDIR: 54, NOTEMPTY: 55, NOTSUP: 58, SPIPE: 70 };
 const FILETYPE = { CHARACTER_DEVICE: 2, DIRECTORY: 3, REGULAR_FILE: 4 };
 const OFLAGS = { CREAT: 1, DIRECTORY: 2, EXCL: 4, TRUNC: 8 };
 const FDFLAGS_APPEND = 1;
@@ -124,7 +124,7 @@ export class Wasi {
     const names = [
       "random_get", "environ_get", "environ_sizes_get", "clock_time_get", "fd_close", "fd_fdstat_get",
       "fd_filestat_get", "fd_filestat_set_times", "fd_prestat_get", "fd_prestat_dir_name", "fd_read",
-      "fd_readdir", "fd_write", "path_create_directory", "path_filestat_get", "path_open",
+      "fd_readdir", "fd_seek", "fd_write", "path_create_directory", "path_filestat_get", "path_open",
       "path_remove_directory", "path_rename", "path_unlink_file", "poll_oneoff", "proc_exit",
     ];
     this.imports = { wasi_snapshot_preview1: Object.fromEntries(names.map((n) => [n, this[n].bind(this)])) };
@@ -321,6 +321,20 @@ export class Wasi {
       }
     }
     this.view().setUint32(readPtr, total, true);
+    return ERRNO.SUCCESS;
+  }
+
+  // Move the place where the next read or write of a file happens (hash_file's {offset}).
+  // whence: 0 = from the start, 1 = from here, 2 = from the end. A pipe cannot be moved in.
+  fd_seek(fd, offset, whence, newPtr) {
+    const open = this.fds.get(fd);
+    if (!open) return ERRNO.BADF;
+    if (!open.node || open.node.dir) return ERRNO.SPIPE;
+    const base = whence === 0 ? 0 : whence === 1 ? open.pos : open.node.size;
+    const pos = base + Number(offset);
+    if (pos < 0) return ERRNO.INVAL;
+    open.pos = pos;
+    this.view().setBigUint64(newPtr, BigInt(pos), true);
     return ERRNO.SUCCESS;
   }
 

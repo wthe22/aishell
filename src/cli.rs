@@ -2,7 +2,7 @@
 
 use crate::error::{add_source, BalmError, Ctl};
 use crate::interp::Interp;
-use crate::{builtins, help, parser, value};
+use crate::{builtins, dry, help, journal, parser, value};
 use std::io::{IsTerminal, Read, Write};
 
 /// The evaluator is recursive, so it runs on a thread with a generous stack.
@@ -12,6 +12,9 @@ const STACK_SIZE: usize = 512 * 1024 * 1024;
 /// playground page does the reading there, see web/).
 #[cfg(not(target_family = "wasm"))]
 fn interactive_shell() -> i32 {
+    if dry::on() {
+        dry::say("this session changes nothing and starts no program; each such step is only listed");
+    }
     crate::repl::run()
 }
 
@@ -55,6 +58,7 @@ fn enable_ansi() {}
 
 fn report(e: &BalmError) {
     let _ = std::io::stdout().flush();
+    journal::error(e);
     if e.kind == "usage" {
         // A wrong command line is the mistake of whoever ran the script, not of the script:
         // show the problem and the usage text, without a source excerpt.
@@ -65,12 +69,58 @@ fn report(e: &BalmError) {
         return;
     }
     eprint!("{}", e.render(builtins::core::use_color(std::io::stderr().is_terminal())));
+    if let Some(note) = dry::error_note() {
+        eprintln!("{}", note);
+    }
 }
 
 fn real_main() -> i32 {
     enable_ansi();
     builtins::sys::init_clock();
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let mut argv: Vec<String> = std::env::args().skip(1).collect();
+    // The options of a dry run (src/dry.rs) come before everything else on the command line.
+    dry::init();
+    let mut allowed = false;
+    loop {
+        match argv.first().map(|s| s.as_str()) {
+            Some("--dry-run") | Some("-n") => {
+                dry::enable();
+                argv.remove(0);
+            }
+            Some("--allow") => {
+                if !argv.get(1).map(|command| dry::allow(command)).unwrap_or(false) {
+                    eprintln!("balm: --allow needs the first words of a command that may really run, e.g. --allow \"git status\"");
+                    return 2;
+                }
+                allowed = true;
+                argv.drain(..2);
+            }
+            _ => break,
+        }
+    }
+    if allowed && !dry::on() {
+        eprintln!("balm: --allow only means something in a dry run: add --dry-run");
+        return 2;
+    }
+    journal::begin(&argv);
+    let code = dispatch(&argv);
+    if dry::on() && !dry::nested() && runs_a_program(&argv) {
+        dry::say(&dry::summary());
+    }
+    journal::finish(code);
+    code
+}
+
+/// Does this command line run Balm code (and not show help, check syntax or keep a note)?
+fn runs_a_program(argv: &[String]) -> bool {
+    match argv.first().map(|s| s.as_str()) {
+        None | Some("-c") | Some("-") | Some("-i") | Some("--interactive") => true,
+        Some("help") | Some("cheatsheet") | Some("tutorial") | Some("feedback") => false,
+        Some(first) => !first.starts_with('-'),
+    }
+}
+
+fn dispatch(argv: &[String]) -> i32 {
     match argv.first().map(|s| s.as_str()) {
         None => {
             if std::io::stdin().is_terminal() {
@@ -101,11 +151,14 @@ fn real_main() -> i32 {
                     0
                 }
                 Err(not_found) => {
+                    journal::problem("help", &not_found);
                     eprintln!("{}", not_found);
                     1
                 }
             }
         }
+        // A note for whoever improves Balm (src/journal.rs).
+        Some("feedback") => journal::feedback(&argv[1..]),
         Some("-c") => match argv.get(1) {
             Some(code) => run_source("<command>", code, argv[2..].to_vec(), None),
             None => {
@@ -123,6 +176,7 @@ fn real_main() -> i32 {
         Some(path) => match builtins::fs::read_text(path, false) {
             Ok(text) => run_source(path, &text, argv[1..].to_vec(), Some(path.to_string())),
             Err(Ctl::Err(e)) => {
+                journal::error(&e);
                 eprintln!("balm: {}", e.msg);
                 2
             }
@@ -137,7 +191,7 @@ fn run_stdin(args: Vec<String>) -> i32 {
         eprintln!("balm: cannot read the script from stdin: {}", e);
         return 2;
     }
-    run_source("<stdin>", &text, args, None)
+    run_source("<stdin>", builtins::core::without_bom(&text), args, None)
 }
 
 fn check(files: &[String]) -> i32 {
@@ -170,6 +224,7 @@ fn check(files: &[String]) -> i32 {
 
 /// Parse and run a program. Returns the process exit code.
 pub fn run_source(name: &str, text: &str, args: Vec<String>, script_path: Option<String>) -> i32 {
+    journal::source(text);
     let (id, src) = add_source(name, text);
     let stmts = match parser::parse_program(&src, id) {
         Ok(s) => s,

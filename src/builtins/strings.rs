@@ -24,10 +24,12 @@ pub fn regex(it: &mut Interp, pattern: &str) -> Res<Regex> {
         Err(e) => {
             let detail = e.to_string();
             let last = detail.lines().last().unwrap_or("").trim().trim_start_matches("error: ").to_string();
-            Err(BalmError::new(format!("invalid regular expression {}: {}", crate::value::quote_str(pattern), last))
-                .kind("regex")
-                .hint("write patterns as raw strings so backslashes stay literal: '\\d+\\.\\d+'")
-                .into())
+            let hint = if last.contains("look-around") {
+                "there is no (?=...) or (?!...). For \"up to the next match\", take the positions: re_matches(text, pattern) gives each match with its start and end"
+            } else {
+                "write patterns as raw strings so backslashes stay literal: '\\d+\\.\\d+'"
+            };
+            Err(BalmError::new(format!("invalid regular expression {}: {}", crate::value::quote_str(pattern), last)).kind("regex").hint(hint).into())
         }
     }
 }
@@ -378,6 +380,32 @@ pub fn register(v: &mut Vec<Builtin>) {
                 }
                 _ => a.bad(2, "a str or a function"),
             }
+        });
+    reg!(v, "regex", "re_matches", "re_matches(text, pattern) -> list",
+        "All matches with their positions: a list of {text, start, end, groups} records. `start` and `end` count\ncharacters like slice() does, so text[m.start..m.end] == m.text; `groups` lists the capture groups (null\nfor one that did not take part). Use it where another regex dialect needs look-ahead: the text between\nthis match and the next is text[m.end..next.start].\n  re_matches(\"a1 b22\", '\\d+')  # [{text: \"1\", start: 1, end: 2, groups: []}, {text: \"22\", start: 4, end: 6, groups: []}]",
+        |it, a| {
+            a.arity(2, 2)?;
+            let re = regex(it, &a.str(1)?)?;
+            let s = a.str(0)?;
+            // matches come in order, so the characters before each are counted once, going along
+            let (mut at_byte, mut at_char) = (0usize, 0i64);
+            let mut position = |byte: usize| {
+                at_char += s[at_byte..byte].chars().count() as i64;
+                at_byte = byte;
+                at_char
+            };
+            let mut out = Vec::new();
+            for c in re.captures_iter(&s) {
+                let whole = c.get(0).expect("group 0 is the match");
+                let mut m = IndexMap::new();
+                m.insert("text".to_string(), Value::str(whole.as_str()));
+                m.insert("start".to_string(), Value::Int(position(whole.start())));
+                m.insert("end".to_string(), Value::Int(position(whole.end())));
+                let groups = c.iter().skip(1).map(|g| g.map(|g| Value::str(g.as_str())).unwrap_or(Value::Null)).collect();
+                m.insert("groups".to_string(), Value::list(groups));
+                out.push(Value::record(m));
+            }
+            Ok(Value::list(out))
         });
     reg!(v, "regex", "re_split", "re_split(text, pattern) -> list",
         "Split text wherever the pattern matches.\n  re_split(\"a, b;c\", '[,;]\\s*')  # [\"a\", \"b\", \"c\"]",

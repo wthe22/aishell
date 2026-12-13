@@ -228,6 +228,9 @@ type  = d integer    f fixed       e scientific    %  percent
         x X hex      o octal       b binary        s  text       ?  repr (quoted)
 ```
 
+Without a precision, `f`, `e` and `%` show six decimals, as in Python: `{0.5:%}` is
+`50.000000%`, `{0.5:.0%}` is `50%`.
+
 ```balm
 let n = 1234567.891
 print("[{42:6}] [{42:<6}] [{42:^6}] [{42:06}] [{42:+}]")

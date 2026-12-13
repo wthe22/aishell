@@ -1,0 +1,5 @@
+# Only += -= *= /= exist: the hint says what to write for the others.
+# expect: syntax error: expected an expression, found `=`
+# expect: hint: there is no `%=` (only `+=` `-=` `*=` `/=`): write x = x % ...
+let turn = 7
+turn %= 4

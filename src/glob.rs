@@ -163,16 +163,11 @@ fn is_double_star(seg: &[G]) -> bool {
 }
 
 fn list_dir(dir: &str) -> Vec<String> {
-    let mut names: Vec<String> = match std::fs::read_dir(dir) {
-        Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect(),
-        Err(_) => vec![],
-    };
-    names.sort();
-    names
+    crate::vfs::names(dir).unwrap_or_default()
 }
 
 fn is_dir(path: &str) -> bool {
-    std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false)
+    crate::vfs::is_dir(path)
 }
 
 fn collect_all(prefix: &str, out: &mut Vec<String>) {
@@ -213,7 +208,7 @@ fn walk(prefix: &str, segs: &[Seg], out: &mut Vec<String>) {
     if let Some(lit) = literal(seg) {
         let path = format!("{}{}", prefix, lit);
         if rest.is_empty() {
-            if std::fs::symlink_metadata(&path).is_ok() {
+            if crate::vfs::exists(&path) {
                 out.push(path);
             }
         } else if is_dir(&path) {

@@ -1,0 +1,134 @@
+# Before a commit or a push: look for private data in what git would publish.
+#
+#   balm scripts/privacy-check.balm           every file git tracks or would add, and the history
+#   balm scripts/privacy-check.balm --show    also print the text that was found
+#
+# It only reads, and exits with 1 when it finds something. What it looks for is taken from this
+# machine at the moment it runs and is stored nowhere:
+#
+#   - the home directory in any spelling (C:\Users\name, C:/Users/name, /c/Users/name,
+#     /home/name): the user name where it is part of a path
+#   - the name of this computer
+#   - the e-mail address git is set up with, and every address that is not on the list below
+#   - where Balm's usage log, notes and re-created scripts came from (~/.balm, see "The usage
+#     experiment" in CLAUDE.md): those directories, and the names of the project folders
+#   - an author or committer address in the history that is not a no-reply address
+#
+# A match is a reason to look, not a verdict. The user name alone is not searched for: it is
+# often also the public account name, which the links in the README have to contain.
+
+let opts = parse_args({show: false})
+let root = abspath(join_path(script_dir(), ".."))
+cd(root)
+
+# Addresses that may appear: made-up ones, and the ones git hosting hands out.
+let public_addresses = ['@example\.(com|org|net)$', '^noreply@anthropic\.com$', '@users\.noreply\.github\.com$', '^git@github\.com$']
+# Folder names that say nothing about whose machine or which project it is.
+let generic = """
+    src source tools tool docs doc tests test lib libs bin var tmp temp scripts script build dist
+    app apps web www data work workspace project projects code repo repos software dev main master home users
+    desktop documents downloads github git packages package frontend backend server client api core common
+    shared utils examples example assets public private config output input target vendor node_modules
+""".split()
+
+let word = name => '(?i)(^|[^A-Za-z0-9_-])' + re_escape(name) + '($|[^A-Za-z0-9_-])'
+let any_slash = path => '(?i)' + path.split("/").filter(p => p != "").map(re_escape).join('[\\/]+')
+
+let needles = []    # {why, re}
+let user = basename(home())
+needles.push({why: "the home directory (the user name in a path)", re: '(?i)(users|home)[\\/]+' + re_escape(user) + '($|[^A-Za-z0-9_-])'})
+
+let computer = env.COMPUTERNAME ?? env.HOSTNAME ?? ""
+if len(computer) >= 4 {
+    needles.push({why: "the name of this computer", re: word(computer)})
+}
+
+let git_address = $?(git config user.email).out.trim()
+if "@" in git_address {
+    needles.push({why: "the e-mail address git is set up with", re: '(?i)' + re_escape(git_address)})
+}
+
+# Where the usage log, the notes and the re-created scripts came from.
+let balm_home = env.BALM_HOME ?? join_path(home(), ".balm")
+fn recorded(name) {
+    let path = join_path(balm_home, name)
+    if !exists(path) { return [] }
+    read_lines(path).map(line => try { from_json(line) }).filter(e => type(e) == "record").map(e => e.get("cwd", ""))
+}
+let temp = (env.TEMP ?? env.TMPDIR ?? "/tmp").replace("\\", "/").lower()
+let inside = (path, dir) => (path.lower() + "/").starts_with(dir.lower().trim_end("/") + "/")
+# scratch directories and Balm's own folder are not projects
+let scratch = path => inside(path, temp) || inside(path, balm_home) || "/appdata/local/temp/" in path.lower() || path.starts_with("/tmp/")
+let places = (recorded("runs.jsonl") + recorded("feedback.jsonl")).unique().filter(p => p != "" && !inside(p, root))
+let own_parts = (root.split("/") + home().split("/")).map(p => p.lower())
+# A folder name tells something when it is not an everyday word: long, or with a digit, - or _ in it.
+let telling = name => len(name) >= 4 && !(name.lower() in own_parts) && !(name.lower() in generic) && !name.ends_with(":")
+    && (len(name) >= 8 || re_test(name, '[0-9_-]'))
+
+# The project a directory belongs to: the folder that holds its .git, else its own last telling name.
+fn project_of(place) {
+    let dir = place
+    for step in range(40) {
+        if exists(join_path(dir, ".git")) { return basename(dir) }
+        let up = dirname(dir)
+        if up == dir || up == "." || up == "/" { break }
+        dir = up
+    }
+    place.split("/").filter(telling).last()
+}
+
+let projects = []
+for place in places {
+    if scratch(place) { continue }    # the home directory in such a path is found anyway
+    needles.push({why: "a directory from Balm's usage log", re: any_slash(place)})
+    let name = project_of(place)
+    if name != null && telling(name) { projects.push(name.lower()) }
+}
+let recreated = join_path(balm_home, "recreated")
+if is_dir(recreated) {
+    projects = projects + ls(recreated).filter(is_dir).map(p => basename(p).lower()).filter(telling)
+}
+for name in projects.unique() {
+    needles.push({why: "the name of a project folder from Balm's usage log", re: word(name)})
+}
+
+let address = '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+'
+let is_public = a => public_addresses.any(p => re_test(a.lower(), p))
+
+let found = []    # {file, line, why, text}
+let files = $(git ls-files --cached --others --exclude-standard).lines().filter(f => is_file(f))
+let nul = chr(0)
+for file in files {
+    let text = try { read(file, {lossy: true}) } ?? ""
+    if text == "" || nul in text { continue }
+    let hits = needles.filter(n => re_test(text, n.re))
+    let has_address = re_test(text, address)
+    if hits.is_empty() && !has_address { continue }
+    for i, line in text.lines() {
+        let whys = hits.filter(n => re_test(line, n.re)).map(n => n.why)
+        if has_address && re_find_all(line, address).any(a => !is_public(a)) {
+            whys.push("an e-mail address")
+        }
+        for why in whys.unique() {
+            found.push({file: file, line: i + 1, why: why, text: line.trim()})
+        }
+    }
+}
+
+# The history: who the commits say made them.
+let signed = $?(git log --all --format=%ae%n%ce).out.lines().unique().filter(a => a.trim() != "" && !is_public(a))
+for a in signed {
+    found.push({file: "(git history)", line: 0, why: "an author or committer address in a commit", text: a})
+}
+
+print("privacy check: {len(files)} files and the history, {len(needles)} things of this machine to look for")
+if found.is_empty() {
+    print("nothing private found")
+    exit(0)
+}
+for f in found {
+    let where = if f.line > 0 { "{f.file}:{f.line}" } else { f.file }
+    print("  {where}: {f.why}" + (if opts.show { "\n      {f.text.truncate(160)}" } else { "" }))
+}
+print("{len(found)} to look at" + (if opts.show { "" } else { " (--show prints the text)" }))
+exit(1)

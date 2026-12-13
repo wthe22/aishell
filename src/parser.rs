@@ -140,6 +140,12 @@ impl<'a> Parser<'a> {
                 };
                 if let Some(hint) = foreign_habit(before, found.as_deref()) {
                     e = e.hint(hint);
+                } else if let (Some(name), Tok::Comma) = (before, other) {
+                    // `{name, count: 0}` reads as a block that begins with the expression `name`
+                    e = e.hint(format!(
+                        "in a record every field is written `name: value`: {{{name}: {name}, ...}}. \
+                         (Several names at once: let [a, b] = [1, 2])"
+                    ));
                 } else if let Some(name) = before {
                     e = e.hint(format!(
                         "to run the external command `{name}`, start the line with a dollar sign: `$ {name} ...`"
@@ -738,6 +744,18 @@ impl<'a> Parser<'a> {
                 }
                 if matches!(other, Tok::SlashSlash) {
                     e = e.hint("comments start with `#` in Balm (`//` is integer division)");
+                }
+                // `x %= 2`: the operator was read, and then `=` where its right side should be
+                if matches!(other, Tok::Eq) && self.pos > 0 {
+                    let op = match &self.toks[self.pos - 1].tok {
+                        Tok::Percent => Some("%"),
+                        Tok::SlashSlash => Some("//"),
+                        Tok::StarStar => Some("**"),
+                        _ => None,
+                    };
+                    if let Some(op) = op {
+                        e = e.hint(format!("there is no `{op}=` (only `+=` `-=` `*=` `/=`): write x = x {op} ..."));
+                    }
                 }
                 Err(e)
             }

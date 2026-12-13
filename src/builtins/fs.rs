@@ -4,6 +4,7 @@ use super::{Args, Builtin};
 use crate::error::{err_hint, io_err, BalmError, Ctl, Res};
 use crate::reg;
 use crate::value::Value;
+use crate::vfs::{self, What};
 use indexmap::IndexMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -63,11 +64,24 @@ fn not_utf8<T>(path: &str) -> Res<T> {
 }
 
 pub fn read_text(path: &str, lossy: bool) -> Res<String> {
-    let bytes = std::fs::read(path).map_err(|e| io_err("read", path, e))?;
+    let bytes = vfs::read(path).map_err(|e| io_err("read", path, e))?;
     decode_text(bytes, path, lossy)
 }
 
 pub fn write_text(path: &str, text: &str, append: bool) -> Res<()> {
+    if crate::dry::on() {
+        crate::dry::skip(|| {
+            let new = bytes(text.len() as u64);
+            let now = match vfs::len_to_replace(path) {
+                Some(_) if append => String::new(),
+                Some(n) => format!(", replaces {}", bytes(n)),
+                None => ", new file".to_string(),
+            };
+            format!("{} {} ({}{})", if append { "append to" } else { "write" }, crate::dry::path(path), new, now)
+        });
+        vfs::wrote(path, text.as_bytes(), append);
+        return Ok(());
+    }
     if let Some(parent) = Path::new(path).parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
             std::fs::create_dir_all(parent).map_err(|e| io_err("create directory", &path_str(parent), e))?;
@@ -79,6 +93,58 @@ pub fn write_text(path: &str, text: &str, append: bool) -> Res<()> {
         f.write_all(text.as_bytes()).map_err(|e| io_err("write", path, e))
     } else {
         std::fs::write(path, text).map_err(|e| io_err("write", path, e))
+    }
+}
+
+fn bytes(n: u64) -> String {
+    if n == 1 {
+        "1 byte".to_string()
+    } else {
+        format!("{} bytes", n)
+    }
+}
+
+/// How many files a directory holds, links not followed; stops counting at `limit`.
+fn count_files(dir: &str, n: &mut usize, limit: usize) {
+    let Ok(names) = vfs::names(dir) else { return };
+    for name in names {
+        if *n >= limit {
+            return;
+        }
+        let path = child(dir, &name);
+        if vfs::is_dir_itself(&path) {
+            count_files(&path, n, limit);
+        } else {
+            *n += 1;
+        }
+    }
+}
+
+/// What a copy or move would find at its destination, for the report of a dry run.
+fn in_the_way(target: &str) -> String {
+    match vfs::what(target) {
+        What::Dir => "; into an existing directory".to_string(),
+        What::File(n) | What::Link(n) => format!("; replaces {}", bytes(n)),
+        What::Nothing => String::new(),
+    }
+}
+
+/// What is at a path, for the report of a dry run: `file, 120 bytes`, `directory, 14 files`.
+fn describe(path: &str) -> String {
+    const LIMIT: usize = 10_000;
+    match vfs::what(path) {
+        What::Link(_) => "link".to_string(),
+        What::Dir => {
+            let mut n = 0;
+            count_files(path, &mut n, LIMIT);
+            match n {
+                1 => "directory, 1 file".to_string(),
+                n if n >= LIMIT => format!("directory, {} files or more", LIMIT),
+                n => format!("directory, {} files", n),
+            }
+        }
+        What::File(n) => format!("file, {}", bytes(n)),
+        What::Nothing => "nothing there".to_string(),
     }
 }
 
@@ -174,6 +240,12 @@ fn normalize(p: &str) -> String {
 }
 
 pub fn abs_path(p: &str) -> String {
+    // a dry run can be "in" a directory that is not on the disk yet (see cd)
+    if let Some(cwd) = vfs::cwd() {
+        if !is_absolute(p) {
+            return normalize(&format!("{}/{}", cwd, slash(p)));
+        }
+    }
     let abs = std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p));
     normalize(&path_str(&abs))
 }
@@ -227,10 +299,7 @@ fn rel_path(target: &str, base: &str) -> String {
 // -------------------------------------------------------------- file ops
 
 fn list_dir(dir: &str) -> Res<Vec<String>> {
-    let rd = std::fs::read_dir(dir).map_err(|e| io_err("list", dir, e))?;
-    let mut names: Vec<String> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
-    names.sort();
-    Ok(names)
+    vfs::names(dir).map_err(|e| io_err("list", dir, e))
 }
 
 fn child(dir: &str, name: &str) -> String {
@@ -251,8 +320,7 @@ pub fn walk_dir(dir: &str, dirs: bool, hidden: bool, depth_left: i64, out: &mut 
         }
         let path = child(dir, &name);
         // Links to directories are listed but not followed, so a link cycle cannot loop forever.
-        let is_dir = std::fs::symlink_metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
-        if is_dir {
+        if vfs::is_dir_itself(&path) {
             if dirs {
                 out.push(path.clone());
             }
@@ -285,18 +353,21 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 /// Resolve a copy/move destination. A trailing slash means "into this directory".
 fn destination(a: &Args, src: &str, dst: &str) -> Res<String> {
+    let dry = crate::dry::on();
     if dst.ends_with('/') || dst.ends_with('\\') {
-        std::fs::create_dir_all(dst).map_err(|e| io_err("create directory", dst, e))?;
+        if !dry {
+            std::fs::create_dir_all(dst).map_err(|e| io_err("create directory", dst, e))?;
+        }
         return Ok(child(dst.trim_end_matches(['/', '\\']), &base_name(src)));
     }
-    if Path::new(dst).is_dir() && !Path::new(src).is_dir() {
+    if vfs::is_dir(dst) && !vfs::is_dir(src) {
         return err_hint(
             format!("{}(): the destination '{}' is a directory", a.name, dst),
             format!("to put the file inside it, end the destination with a slash: \"{}/\"", slash(dst)),
         );
     }
     if let Some(parent) = Path::new(dst).parent() {
-        if !parent.as_os_str().is_empty() {
+        if !parent.as_os_str().is_empty() && !dry {
             std::fs::create_dir_all(parent).map_err(|e| io_err("create directory", &path_str(parent), e))?;
         }
     }
@@ -409,6 +480,21 @@ mod tests {
     }
 }
 
+/// Is the entry hidden, and is it marked as the system's own? On Windows both are attributes of
+/// the file; elsewhere a name that starts with a dot is hidden and nothing is "system".
+#[cfg(windows)]
+fn hidden_and_system(_path: &str, meta: &std::fs::Metadata) -> (bool, bool) {
+    use std::os::windows::fs::MetadataExt;
+    let attributes = meta.file_attributes();
+    (attributes & 0x2 != 0, attributes & 0x4 != 0)
+}
+
+#[cfg(not(windows))]
+fn hidden_and_system(path: &str, _meta: &std::fs::Metadata) -> (bool, bool) {
+    let name = base_name(path);
+    (name.starts_with('.') && name != "." && name != "..", false)
+}
+
 fn mtime(meta: &std::fs::Metadata) -> f64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
@@ -462,7 +548,7 @@ pub fn register(v: &mut Vec<Builtin>) {
             Ok(Value::Str(path))
         });
     reg!(v, "files", "append", "append(path, text) -> path",
-        "Append text to a file (creating it and its parent directories if needed).\n  append(\"build.log\", \"{date()} ok\\n\")",
+        "Append text to a file (creating it and its parent directories if needed). Every call opens the file:\nfor thousands of lines, collect them and write once (write_lines), or append a block at a time.\n  append(\"build.log\", \"{date()} ok\\n\")",
         |_it, a| {
             a.arity(2, 2)?;
             let path = a.str(0)?;
@@ -471,25 +557,25 @@ pub fn register(v: &mut Vec<Builtin>) {
         });
     reg!(v, "files", "exists", "exists(path) -> bool", "True if the path exists (file, directory or link).", |_it, a| {
         a.arity(1, 1)?;
-        Ok(Value::Bool(std::fs::symlink_metadata(&*a.str(0)?).is_ok()))
+        Ok(Value::Bool(vfs::exists(&a.str(0)?)))
     });
     reg!(v, "files", "is_file", "is_file(path) -> bool", "True if the path is an existing regular file.", |_it, a| {
         a.arity(1, 1)?;
-        Ok(Value::Bool(Path::new(&*a.str(0)?).is_file()))
+        Ok(Value::Bool(vfs::is_file(&a.str(0)?)))
     });
     reg!(v, "files", "is_dir", "is_dir(path) -> bool", "True if the path is an existing directory.", |_it, a| {
         a.arity(1, 1)?;
-        Ok(Value::Bool(Path::new(&*a.str(0)?).is_dir()))
+        Ok(Value::Bool(vfs::is_dir(&a.str(0)?)))
     });
     reg!(v, "files", "ls", "ls(dir?) -> list",
-        "Entries of a directory (default: the current one) as sorted paths, including hidden ones.\nEach result is usable as-is: ls(\"src\") gives [\"src/main.rs\", ...].\n  for p in ls(\"src\") { print(p, stat(p).size) }",
+        "Entries of a directory (default: the current one) as sorted paths, including hidden ones.\nSorted as text, so upper case comes before lower case; for the order a file manager shows,\nsort again: ls(dir).sort(p => basename(p).lower()).\nEach result is usable as-is: ls(\"src\") gives [\"src/main.rs\", ...].\n  for p in ls(\"src\") { print(p, stat(p).size) }",
         |_it, a| {
             a.arity(0, 1)?;
             let dir = a.opt_str(0)?.map(|s| s.to_string()).unwrap_or_else(|| ".".to_string());
             Ok(Value::strs(list_dir(&dir)?.iter().map(|n| child(&dir, n))))
         });
     reg!(v, "files", "walk", "walk(dir?, options?) -> list",
-        "All files under a directory, recursively, as sorted paths. Hidden entries (starting with `.`) are skipped.\nOptions: {dirs: true} also lists directories, {hidden: true} includes hidden entries,\n{depth: n} limits how deep it goes (1 = only the directory's own entries). Links to directories are listed, not followed.\n  walk(\"src\").filter(f => f.ends_with(\".rs\"))",
+        "All files under a directory, recursively, as sorted paths. Hidden entries (starting with `.`) are skipped.\nOptions: {dirs: true} also lists directories, {hidden: true} includes hidden entries (for the Windows \"hidden\"\nattribute, which this does not look at, test stat(path).hidden),\n{depth: n} limits how deep it goes (1 = only the directory's own entries). Links to directories are listed, not followed.\n  walk(\"src\").filter(f => f.ends_with(\".rs\"))",
         |_it, a| {
             a.arity(0, 2)?;
             let dir = a.opt_str(0)?.map(|s| s.to_string()).unwrap_or_else(|| ".".to_string());
@@ -503,7 +589,7 @@ pub fn register(v: &mut Vec<Builtin>) {
             Ok(Value::strs(out))
         });
     reg!(v, "files", "glob", "glob(pattern) -> list",
-        "Paths matching a wildcard pattern, sorted. `*` matches within a name, `**` matches any depth of directories,\n`?` one character, `[a-z]` a character class. Hidden entries only match patterns that spell out the dot.\nReturns an empty list when nothing matches.\n  glob(\"src/**/*.rs\")\n  glob(\"logs/2026-??-*.log\")",
+        "Paths matching a wildcard pattern, sorted. `*` matches within a name, `**` matches any depth of directories,\n`?` one character, `[a-z]` a character class. Hidden entries only match patterns that spell out the dot.\nOn Windows upper and lower case match each other (`*.txt` finds `A.TXT`), as file names do there.\nReturns an empty list when nothing matches.\n  glob(\"src/**/*.rs\")\n  glob(\"logs/2026-??-*.log\")",
         |_it, a| {
             a.arity(1, 1)?;
             Ok(Value::strs(crate::glob::expand(&crate::glob::parse(&a.str(0)?))))
@@ -519,6 +605,13 @@ pub fn register(v: &mut Vec<Builtin>) {
         |_it, a| {
             a.arity(1, 1)?;
             let p = a.str(0)?;
+            if crate::dry::on() {
+                if !vfs::is_dir(&p) {
+                    crate::dry::skip(|| format!("create directory {}", crate::dry::path(&p)));
+                    vfs::made_dir(&p);
+                }
+                return Ok(Value::Str(p));
+            }
             std::fs::create_dir_all(&*p).map_err(|e| io_err("create directory", &p, e))?;
             Ok(Value::Str(p))
         });
@@ -538,17 +631,32 @@ pub fn register(v: &mut Vec<Builtin>) {
                     .hint("this guard catches paths built from an empty variable; cd() out of a directory before deleting it")
                     .into());
             }
+            if crate::dry::on() {
+                // nothing below this line is reached in a dry run
+                if !vfs::exists(&p) {
+                    return Ok(Value::Bool(false));
+                }
+                crate::dry::skip(|| format!("delete {} ({})", crate::dry::path(&p), describe(&p)));
+                vfs::removed(&p);
+                return Ok(Value::Bool(true));
+            }
             Ok(Value::Bool(remove_path(&p).map_err(|e| io_err("delete", &p, e))?))
         });
     reg!(v, "files", "cp", "cp(source, destination) -> path",
-        "Copy a file, or a directory with its contents. The destination is the exact new path;\nend it with `/` to copy *into* a directory instead. Missing parent directories are created. Returns the new path.\n  cp(\"a.txt\", \"backup/a.txt\")\n  cp(\"a.txt\", \"backup/\")     # same result\n  cp(\"assets\", \"dist/assets\") # whole directory",
+        "Copy a file, or a directory with its contents. The destination is the exact new path;\nend it with `/` to copy *into* a directory instead. Missing parent directories are created. Returns the new path.\nA file that is already at the destination is replaced without a question (test with exists() first to keep it).\n  cp(\"a.txt\", \"backup/a.txt\")\n  cp(\"a.txt\", \"backup/\")     # same result\n  cp(\"assets\", \"dist/assets\") # whole directory",
         |_it, a| {
             a.arity(2, 2)?;
             let (src, dst) = (a.str(0)?, a.str(1)?);
-            if std::fs::metadata(&*src).is_err() {
+            let there = if crate::dry::on() { vfs::exists(&src) } else { std::fs::metadata(&*src).is_ok() };
+            if !there {
                 return Err(io_err("copy", &src, std::io::ErrorKind::NotFound.into()));
             }
             let target = destination(a, &src, &dst)?;
+            if crate::dry::on() {
+                crate::dry::skip(|| format!("copy {} -> {} ({}{})", crate::dry::path(&src), crate::dry::path(&target), describe(&src), in_the_way(&target)));
+                vfs::copied(&src, &target);
+                return Ok(Value::str(target));
+            }
             if Path::new(&*src).is_dir() {
                 copy_dir(Path::new(&*src), Path::new(&target)).map_err(|e| io_err("copy", &src, e))?;
             } else {
@@ -557,14 +665,19 @@ pub fn register(v: &mut Vec<Builtin>) {
             Ok(Value::str(target))
         });
     reg!(v, "files", "mv", "mv(source, destination) -> path",
-        "Move or rename a file or directory. The destination is the exact new path; end it with `/` to move *into* a directory.\nReturns the new path.\n  mv(\"draft.md\", \"final.md\")\n  mv(\"final.md\", \"archive/\")",
+        "Move or rename a file or directory. The destination is the exact new path; end it with `/` to move *into* a directory.\nReturns the new path. A file that is already at the destination is replaced without a question.\n  mv(\"draft.md\", \"final.md\")\n  mv(\"final.md\", \"archive/\")",
         |_it, a| {
             a.arity(2, 2)?;
             let (src, dst) = (a.str(0)?, a.str(1)?);
-            if std::fs::symlink_metadata(&*src).is_err() {
+            if !vfs::exists(&src) {
                 return Err(io_err("move", &src, std::io::ErrorKind::NotFound.into()));
             }
             let target = destination(a, &src, &dst)?;
+            if crate::dry::on() {
+                crate::dry::skip(|| format!("move {} -> {} ({}{})", crate::dry::path(&src), crate::dry::path(&target), describe(&src), in_the_way(&target)));
+                vfs::moved(&src, &target);
+                return Ok(Value::str(target));
+            }
             if std::fs::rename(&*src, &target).is_err() {
                 // across filesystems: copy, then delete
                 if Path::new(&*src).is_dir() {
@@ -577,10 +690,33 @@ pub fn register(v: &mut Vec<Builtin>) {
             Ok(Value::str(target))
         });
     reg!(v, "files", "stat", "stat(path) -> record",
-        "Information about a path: {type: \"file\"|\"dir\"|\"link\", size, modified, is_file, is_dir, readonly}.\n`size` is in bytes, `modified` is seconds since the epoch (see date()). Fails if the path does not exist.\n  stat(\"Cargo.toml\").size",
+        "Information about a path: {type: \"file\"|\"dir\"|\"link\", size, modified, is_file, is_dir, readonly, hidden, system}.\n`size` is in bytes, `modified` is seconds since the epoch (see date()). `hidden` and `system` are the Windows\nfile attributes; elsewhere a name starting with a dot is hidden and nothing is system. To change those\nattributes, call the system's program ($ attrib +h file). Fails if the path does not exist.\n  stat(\"Cargo.toml\").size",
         |_it, a| {
             a.arity(1, 1)?;
             let p = a.str(0)?;
+            // in a dry run: something an earlier step of the script would have made or removed
+            match vfs::what_virtual(&p) {
+                None => {}
+                Some(What::Nothing) => return Err(io_err("stat", &p, std::io::ErrorKind::NotFound.into())),
+                Some(what) => {
+                    let (is_dir, size) = match what {
+                        What::Dir => (true, 0),
+                        What::File(n) | What::Link(n) => (false, n),
+                        What::Nothing => unreachable!(),
+                    };
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                    let mut m = IndexMap::new();
+                    m.insert("type".to_string(), Value::str(if is_dir { "dir" } else { "file" }));
+                    m.insert("size".to_string(), Value::Int(size as i64));
+                    m.insert("modified".to_string(), Value::Float(now));
+                    m.insert("is_file".to_string(), Value::Bool(!is_dir));
+                    m.insert("is_dir".to_string(), Value::Bool(is_dir));
+                    m.insert("readonly".to_string(), Value::Bool(false));
+                    m.insert("hidden".to_string(), Value::Bool(!cfg!(windows) && base_name(&p).starts_with('.')));
+                    m.insert("system".to_string(), Value::Bool(false));
+                    return Ok(Value::record(m));
+                }
+            }
             let link = std::fs::symlink_metadata(&*p).map_err(|e| io_err("stat", &p, e))?;
             let meta = std::fs::metadata(&*p).unwrap_or_else(|_| link.clone());
             let mut m = IndexMap::new();
@@ -597,6 +733,9 @@ pub fn register(v: &mut Vec<Builtin>) {
             m.insert("is_file".to_string(), Value::Bool(meta.is_file()));
             m.insert("is_dir".to_string(), Value::Bool(meta.is_dir()));
             m.insert("readonly".to_string(), Value::Bool(meta.permissions().readonly()));
+            let (hidden, system) = hidden_and_system(&p, &link);
+            m.insert("hidden".to_string(), Value::Bool(hidden));
+            m.insert("system".to_string(), Value::Bool(system));
             Ok(Value::record(m))
         });
     reg!(v, "files", "touch", "touch(path) -> path",
@@ -604,7 +743,10 @@ pub fn register(v: &mut Vec<Builtin>) {
         |_it, a| {
             a.arity(1, 1)?;
             let p = a.str(0)?;
-            if Path::new(&*p).exists() {
+            if vfs::exists(&p) {
+                if crate::dry::skip(|| format!("touch {}", crate::dry::path(&p))) {
+                    return Ok(Value::Str(p));
+                }
                 let f = std::fs::OpenOptions::new().write(true).open(&*p).map_err(|e| io_err("touch", &p, e))?;
                 f.set_modified(SystemTime::now()).map_err(|e| io_err("touch", &p, e))?;
             } else {
@@ -618,7 +760,11 @@ pub fn register(v: &mut Vec<Builtin>) {
             a.arity(0, 1)?;
             let prefix = a.opt_str(0)?.map(|s| s.to_string()).unwrap_or_else(|| "balm".to_string());
             let p = temp_name(&prefix, "");
-            std::fs::create_dir_all(&p).map_err(|e| io_err("create directory", &path_str(&p), e))?;
+            if crate::dry::skip(|| format!("create temporary directory {}", crate::dry::path(&path_str(&p)))) {
+                vfs::made_dir(&path_str(&p));
+            } else {
+                std::fs::create_dir_all(&p).map_err(|e| io_err("create directory", &path_str(&p), e))?;
+            }
             Ok(Value::str(path_str(&p)))
         });
     reg!(v, "files", "tempfile", "tempfile(suffix?) -> path",
@@ -627,7 +773,11 @@ pub fn register(v: &mut Vec<Builtin>) {
             a.arity(0, 1)?;
             let suffix = a.opt_str(0)?.map(|s| s.to_string()).unwrap_or_default();
             let p = temp_name("balm", &suffix);
-            std::fs::write(&p, "").map_err(|e| io_err("create", &path_str(&p), e))?;
+            if crate::dry::skip(|| format!("create temporary file {}", crate::dry::path(&path_str(&p)))) {
+                vfs::wrote(&path_str(&p), b"", false);
+            } else {
+                std::fs::write(&p, "").map_err(|e| io_err("create", &path_str(&p), e))?;
+            }
             Ok(Value::str(path_str(&p)))
         });
     reg!(v, "files", "edit", "edit(path, old, new, options?) -> int",
@@ -664,6 +814,10 @@ pub fn register(v: &mut Vec<Builtin>) {
                     .hint("include more surrounding text to make it unique, or pass {all: true} to replace every occurrence")
                     .into());
             }
+            if crate::dry::skip(|| format!("edit {} ({})", crate::dry::path(&path), if n == 1 { "1 replacement".to_string() } else { format!("{} replacements", n) })) {
+                vfs::wrote(&path, text.replace(&old, &new).as_bytes(), false);
+                return Ok(Value::Int(n as i64));
+            }
             write_text(&path, &text.replace(&old, &new), false)?;
             Ok(Value::Int(n as i64))
         });
@@ -680,9 +834,9 @@ pub fn register(v: &mut Vec<Builtin>) {
             };
             let mut files = Vec::new();
             for r in roots {
-                if Path::new(&r).is_dir() {
+                if vfs::is_dir(&r) {
                     walk_dir(&r, false, false, -1, &mut files)?;
-                } else if Path::new(&r).exists() {
+                } else if vfs::exists(&r) {
                     files.push(slash(&r));
                 } else {
                     return Err(io_err("search", &r, std::io::ErrorKind::NotFound.into()));
@@ -690,7 +844,7 @@ pub fn register(v: &mut Vec<Builtin>) {
             }
             let mut out = Vec::new();
             for f in files {
-                let Ok(bytes) = std::fs::read(&f) else { continue };
+                let Ok(bytes) = vfs::read(&f) else { continue };
                 if looks_binary(&bytes) {
                     continue;
                 }
@@ -716,16 +870,23 @@ pub fn register(v: &mut Vec<Builtin>) {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let meta = std::fs::metadata(&*_path).map_err(|e| io_err("chmod", &_path, e))?;
+                // a file that only a dry run knows has the usual permissions of a new file
+                let now = match vfs::what_virtual(&_path) {
+                    Some(What::Nothing) => return Err(io_err("chmod", &_path, std::io::ErrorKind::NotFound.into())),
+                    Some(_) => 0o644,
+                    None => std::fs::metadata(&*_path).map_err(|e| io_err("chmod", &_path, e))?.permissions().mode(),
+                };
                 let bits = if _mode == "+x" {
-                    meta.permissions().mode() | 0o111
+                    now | 0o111
                 } else {
                     match u32::from_str_radix(_mode.trim_start_matches("0o"), 8) {
                         Ok(b) => b,
                         Err(_) => return a.fail("mode must be an octal string like \"755\" or \"+x\""),
                     }
                 };
-                std::fs::set_permissions(&*_path, std::fs::Permissions::from_mode(bits)).map_err(|e| io_err("chmod", &_path, e))?;
+                if !crate::dry::skip(|| format!("chmod {:o} {}", bits & 0o7777, crate::dry::path(&_path))) {
+                    std::fs::set_permissions(&*_path, std::fs::Permissions::from_mode(bits)).map_err(|e| io_err("chmod", &_path, e))?;
+                }
             }
             Ok(Value::Null)
         });
@@ -739,7 +900,7 @@ pub fn register(v: &mut Vec<Builtin>) {
         a.arity(1, 1)?;
         Ok(Value::str(dir_name(&a.str(0)?)))
     });
-    reg!(v, "paths", "ext", "ext(path) -> str", "The file extension without the dot (\"\" if there is none).\n  ext(\"archive.tar.gz\")  # \"gz\"", |_it, a| {
+    reg!(v, "paths", "ext", "ext(path) -> str", "The file extension without the dot (\"\" if there is none; a name that only starts with a dot, like \".gitignore\", has none).\n  ext(\"archive.tar.gz\")  # \"gz\"", |_it, a| {
         a.arity(1, 1)?;
         let name = base_name(&a.str(0)?);
         Ok(Value::str(split_ext(&name).1))
@@ -790,6 +951,9 @@ pub fn register(v: &mut Vec<Builtin>) {
         });
     reg!(v, "paths", "cwd", "cwd() -> str", "The current working directory.", |_it, a| {
         a.arity(0, 0)?;
+        if let Some(dir) = vfs::cwd() {
+            return Ok(Value::str(dir));
+        }
         let d = std::env::current_dir().map_err(|e| Ctl::from(BalmError::new(format!("cwd(): {}", e)).kind("io")))?;
         Ok(Value::str(path_str(&d)))
     });
@@ -800,7 +964,21 @@ pub fn register(v: &mut Vec<Builtin>) {
             let p = a.str(0)?;
             let target = if &*p == "~" || p.starts_with("~/") { format!("{}{}", home_dir(), &p[1..]) } else { p.to_string() };
             let prev = std::env::current_dir().ok();
-            std::env::set_current_dir(&target).map_err(|e| io_err("change directory to", &p, e))?;
+            let prev_in_dry_run = vfs::cwd();
+            if crate::dry::on() {
+                // A directory that an earlier step would have made is not on the disk: the
+                // script is then "in" it only as far as Balm's own functions are concerned.
+                if !vfs::entered(&target) {
+                    let real = match vfs::seen(&target) {
+                        vfs::Seen::Disk => abs_path(&target),
+                        _ => return Err(io_err("change directory to", &p, std::io::ErrorKind::NotFound.into())),
+                    };
+                    std::env::set_current_dir(&real).map_err(|e| io_err("change directory to", &p, e))?;
+                    vfs::set_cwd(None);
+                }
+            } else {
+                std::env::set_current_dir(&target).map_err(|e| io_err("change directory to", &p, e))?;
+            }
             match a.opt_func(1)? {
                 None => Ok(Value::Null),
                 Some(f) => {
@@ -808,6 +986,7 @@ pub fn register(v: &mut Vec<Builtin>) {
                     if let Some(prev) = prev {
                         let _ = std::env::set_current_dir(prev);
                     }
+                    vfs::set_cwd(prev_in_dry_run);
                     r
                 }
             }

@@ -1,4 +1,4 @@
-//! Data formats and encodings: JSON, CSV, base64, SHA-256, URL encoding, UUIDs.
+//! Data formats and encodings: JSON, TOML, CSV, base64, hashes, URL encoding, UUIDs.
 
 use super::{Args, Builtin};
 use crate::error::{io_err, BalmError, Ctl, Res};
@@ -12,6 +12,15 @@ fn json_err(a: &Args, m: String) -> Ctl {
 
 fn indent_arg(a: &Args, i: usize) -> Res<Option<usize>> {
     Ok(a.opt_int(i)?.filter(|n| *n > 0).map(|n| n.min(16) as usize))
+}
+
+/// The arguments of to_json and write_json after the value: an indent, options, or both.
+/// `indent`: what applies when none is given.
+fn json_style(a: &Args, first: usize, indent: Option<usize>) -> Res<crate::json::Style> {
+    let options_first = matches!(a.get(first), Value::Record(_));
+    let indent = if a.has(first) && !options_first { indent_arg(a, first)? } else { indent };
+    let o = a.opts(if options_first { first } else { first + 1 }, &["ascii"])?;
+    Ok(crate::json::Style { indent, ascii: o.bool("ascii", false)? })
 }
 
 // ---------------------------------------------------------------- base64
@@ -54,6 +63,135 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+// ---------------------------------------------------------------- hashes
+
+/// The digest of `data` as lowercase hex, by the name of the algorithm.
+pub fn digest(a: &Args, algo: &str, data: &[u8]) -> Res<String> {
+    match algo.to_lowercase().replace('-', "").as_str() {
+        "sha256" => Ok(sha256(data)),
+        "sha1" => Ok(sha1(data)),
+        "md5" => Ok(md5(data)),
+        _ => Err(BalmError::new(format!("{}(): unknown hash `{}`", a.name, algo)).hint("the hashes are: sha256 (the default), sha1, md5").into()),
+    }
+}
+
+fn padded(data: &[u8], big_endian: bool) -> Vec<u8> {
+    let bits = (data.len() as u64).wrapping_mul(8);
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&if big_endian { bits.to_be_bytes() } else { bits.to_le_bytes() });
+    msg
+}
+
+pub fn sha1(data: &[u8]) -> String {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    for chunk in padded(data, true).chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, word) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5A827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    h.iter().map(|x| format!("{:08x}", x)).collect()
+}
+
+pub fn md5(data: &[u8]) -> String {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11,
+        16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    const K: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501, 0x698098d8,
+        0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340,
+        0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87,
+        0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+        0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039,
+        0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92,
+        0xffeff47d, 0x85845dd1, 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
+        0xeb86d391,
+    ];
+    let mut h: [u32; 4] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+    for chunk in padded(data, false).chunks_exact(64) {
+        let mut m = [0u32; 16];
+        for i in 0..16 {
+            m[i] = u32::from_le_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+        }
+        let [mut a, mut b, mut c, mut d] = h;
+        for i in 0..64 {
+            let (f, g) = match i / 16 {
+                0 => ((b & c) | (!b & d), i),
+                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
+                2 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), (7 * i) % 16),
+            };
+            let turned = a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[g]).rotate_left(S[i]);
+            a = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(turned);
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    h.iter().flat_map(|x| x.to_le_bytes()).map(|b| format!("{:02x}", b)).collect()
+}
+
+/// Bytes of a file: all of it, or `length` bytes from `offset` (a negative offset counts from
+/// the end). A range that reaches past the end gives what is there.
+fn read_range(a: &Args, path: &str, offset: Option<i64>, length: Option<i64>) -> Res<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    if offset.is_none() && length.is_none() {
+        return crate::vfs::read(path).map_err(|e| io_err("read", path, e));
+    }
+    if matches!(length, Some(n) if n < 0) {
+        return a.fail("the length option cannot be negative");
+    }
+    let begin = |size: u64| match offset.unwrap_or(0) {
+        n if n < 0 => size.saturating_sub(n.unsigned_abs()),
+        n => (n as u64).min(size),
+    };
+    let real = match crate::vfs::source(path).map_err(|e| io_err("read", path, e))? {
+        crate::vfs::Source::Disk(real) => real,
+        // in a dry run: a file an earlier step of the script would have written
+        crate::vfs::Source::Bytes(all) => {
+            let start = begin(all.len() as u64) as usize;
+            let end = length.map(|n| start.saturating_add(n as usize)).unwrap_or(usize::MAX).min(all.len());
+            return Ok(all[start..end].to_vec());
+        }
+    };
+    let mut file = std::fs::File::open(&real).map_err(|e| io_err("read", path, e))?;
+    let size = file.metadata().map_err(|e| io_err("read", path, e))?.len();
+    let start = begin(size);
+    file.seek(SeekFrom::Start(start)).map_err(|e| io_err("read", path, e))?;
+    let mut bytes = Vec::new();
+    file.take(length.map(|n| n as u64).unwrap_or(u64::MAX)).read_to_end(&mut bytes).map_err(|e| io_err("read", path, e))?;
+    Ok(bytes)
 }
 
 // ---------------------------------------------------------------- sha256
@@ -226,12 +364,12 @@ fn sep_opt(a: &Args, o: &super::Opts) -> Res<char> {
 }
 
 pub fn register(v: &mut Vec<Builtin>) {
-    reg!(v, "data", "to_json", "to_json(value, indent?) -> str",
-        "Convert a value to JSON text. With `indent` (a number of spaces) the output is pretty-printed.\n  to_json({name: \"x\", tags: [1, 2]})     # {\"name\":\"x\",\"tags\":[1,2]}\n  to_json(config, 2)",
+    reg!(v, "data", "to_json", "to_json(value, indent?, {ascii}?) -> str",
+        "Convert a value to JSON text. With `indent` (a number of spaces) the output is pretty-printed.\nCharacters outside ASCII are written as they are; with {ascii: true} they become \\uXXXX escapes,\nwhich is what Python's json.dump writes by default.\n  to_json({name: \"x\", tags: [1, 2]})     # {\"name\":\"x\",\"tags\":[1,2]}\n  to_json(config, 2)\n  to_json(\"caf\u{e9}\", {ascii: true})          # \"caf\\u00e9\"",
         |_it, a| {
-            a.arity(1, 2)?;
-            let indent = indent_arg(a, 1)?;
-            crate::json::to_string(a.get(0), indent).map(Value::str).map_err(|m| json_err(a, m))
+            a.arity(1, 3)?;
+            let style = json_style(a, 1, None)?;
+            crate::json::to_string_as(a.get(0), style).map(Value::str).map_err(|m| json_err(a, m))
         });
     reg!(v, "data", "from_json", "from_json(text) -> value",
         "Parse JSON text into Balm values: objects become records, arrays become lists.\n  let pkg = from_json(read(\"package.json\"))\n  $(gh api repos/owner/name).from_json().stargazers_count",
@@ -247,19 +385,33 @@ pub fn register(v: &mut Vec<Builtin>) {
             let text = super::fs::read_text(&path, false)?;
             crate::json::parse(&text).map_err(|m| json_err(a, format!("{}: {}", path, m)))
         });
-    reg!(v, "data", "write_json", "write_json(path, value, indent?) -> path",
-        "Write a value to a file as JSON (pretty-printed with 2 spaces by default; pass 0 for compact), with a trailing newline.\n  write_json(\"out/result.json\", {ok: true, count: n})",
+    reg!(v, "data", "write_json", "write_json(path, value, indent?, {ascii}?) -> path",
+        "Write a value to a file as JSON (pretty-printed with 2 spaces by default; pass 0 for compact), with a trailing newline.\n{ascii: true} writes characters outside ASCII as \\uXXXX escapes (see to_json).\n  write_json(\"out/result.json\", {ok: true, count: n})",
         |_it, a| {
-            a.arity(2, 3)?;
+            a.arity(2, 4)?;
             let path = a.str(0)?;
-            let indent = if a.has(2) { indent_arg(a, 2)? } else { Some(2) };
-            let mut text = crate::json::to_string(a.get(1), indent).map_err(|m| json_err(a, m))?;
+            let style = json_style(a, 2, Some(2))?;
+            let mut text = crate::json::to_string_as(a.get(1), style).map_err(|m| json_err(a, m))?;
             text.push('\n');
             super::fs::write_text(&path, &text, false)?;
             Ok(Value::Str(path))
         });
+    reg!(v, "data", "from_toml", "from_toml(text) -> record",
+        "Parse TOML text: tables become records, arrays lists. Dates and times stay strings, as written.\nAn error names the line. (There is no to_toml: write settings as JSON, or edit() the file.)\n  from_toml(read(\"Cargo.toml\")).package.version",
+        |_it, a| {
+            a.arity(1, 1)?;
+            crate::toml::parse(&a.str(0)?).map_err(|m| BalmError::new(format!("{}(): {}", a.name, m)).kind("toml").into())
+        });
+    reg!(v, "data", "read_toml", "read_toml(path) -> record",
+        "Read and parse a TOML file (see from_toml).\n  let name = read_toml(\"pyproject.toml\").project.name",
+        |_it, a| {
+            a.arity(1, 1)?;
+            let path = a.str(0)?;
+            let text = super::fs::read_text(&path, false)?;
+            crate::toml::parse(&text).map_err(|m| BalmError::new(format!("{}(): {}: {}", a.name, path, m)).kind("toml").into())
+        });
     reg!(v, "data", "from_csv", "from_csv(text, options?) -> list",
-        "Parse CSV text. By default the first row is the header and each following row becomes a record of strings.\nOptions: {header: false} returns a list of lists instead; {sep: \"\\t\"} sets the separator.\n  for row in from_csv(read(\"users.csv\")) { print(row.email) }",
+        "Parse CSV text. By default the first row is the header and each following row becomes a record of strings.\nOptions: {header: false} returns a list of lists instead; {sep: \"\\t\"} sets the separator.\nBlank lines are skipped. A column name that comes again gets a number (id, id_2, id_3), and a column\nwithout a name is called col<N>, so no column is lost.\n  for row in from_csv(read(\"users.csv\")) { print(row.email) }",
         |_it, a| {
             a.arity(1, 2)?;
             let o = a.opts(1, &["header", "sep"])?;
@@ -270,11 +422,18 @@ pub fn register(v: &mut Vec<Builtin>) {
             }
             let mut it = rows.into_iter();
             let Some(header) = it.next() else { return Ok(Value::list(vec![])) };
-            let names: Vec<String> = header
-                .iter()
-                .enumerate()
-                .map(|(i, h)| if h.trim().is_empty() { format!("col{}", i + 1) } else { h.trim().to_string() })
-                .collect();
+            // a name that comes again gets a number, so that no column is lost: id, id_2, id_3
+            let mut names: Vec<String> = Vec::new();
+            for (i, h) in header.iter().enumerate() {
+                let base = if h.trim().is_empty() { format!("col{}", i + 1) } else { h.trim().to_string() };
+                let mut name = base.clone();
+                let mut n = 1;
+                while names.contains(&name) {
+                    n += 1;
+                    name = format!("{}_{}", base, n);
+                }
+                names.push(name);
+            }
             let mut out = Vec::new();
             for row in it {
                 let mut m = IndexMap::new();
@@ -289,7 +448,7 @@ pub fn register(v: &mut Vec<Builtin>) {
             Ok(Value::list(out))
         });
     reg!(v, "data", "to_csv", "to_csv(rows, options?) -> str",
-        "Convert a list of records (a header row is added) or a list of lists to CSV text.\nOptions: {sep: \"\\t\"}, {header: false}.\n  write(\"report.csv\", to_csv(results))",
+        "Convert a list of records (a header row is added) or a list of lists to CSV text.\nOptions: {sep: \"\\t\"}, {header: false}. A field is put in quotes when it holds the separator, a quote\nor a line break, or begins or ends with a space. Lines end with \\n.\n  write(\"report.csv\", to_csv(results))",
         |_it, a| {
             a.arity(1, 2)?;
             let o = a.opts(1, &["header", "sep"])?;
@@ -350,13 +509,22 @@ pub fn register(v: &mut Vec<Builtin>) {
         a.arity(1, 1)?;
         Ok(Value::str(sha256(a.str(0)?.as_bytes())))
     });
-    reg!(v, "data", "hash_file", "hash_file(path) -> str",
-        "SHA-256 digest of a file's bytes, as lowercase hex (to verify downloads or detect changes).\n  assert_eq(hash_file(\"tool.zip\"), expected_sha)",
+    reg!(v, "data", "hash", "hash(text, algo?) -> str",
+        "Digest of a string as lowercase hex: \"sha256\" (the default), \"sha1\" or \"md5\".\nsha1 and md5 are for checksums that others publish, not for anything secret.\n  hash(\"hello\", \"md5\")  # \"5d41402abc4b2a76b9719d911017c592\"",
         |_it, a| {
-            a.arity(1, 1)?;
+            a.arity(1, 2)?;
+            let algo = a.opt_str(1)?.map(|s| s.to_string()).unwrap_or_else(|| "sha256".to_string());
+            Ok(Value::str(digest(a, &algo, a.str(0)?.as_bytes())?))
+        });
+    reg!(v, "data", "hash_file", "hash_file(path, options?) -> str",
+        "Digest of a file's bytes, as lowercase hex (to verify downloads, detect changes, find duplicates).\nOptions: {algo: \"sha256\" | \"sha1\" | \"md5\"} (default sha256), and {offset, length} to hash only a part\nwithout reading the rest: a negative offset counts from the end, and a part that reaches past the end is what is there.\n  assert_eq(hash_file(\"tool.zip\"), expected_sha)\n  hash_file(f, {length: 4096})                   # the first 4 KB: a quick first test for equal files\n  hash_file(f, {algo: \"md5\", offset: -1024})     # the last KB",
+        |_it, a| {
+            a.arity(1, 2)?;
             let path = a.str(0)?;
-            let bytes = std::fs::read(&*path).map_err(|e| io_err("read", &path, e))?;
-            Ok(Value::str(sha256(&bytes)))
+            let o = a.opts(1, &["algo", "offset", "length"])?;
+            let algo = o.str("algo")?.unwrap_or_else(|| "sha256".to_string());
+            let bytes = read_range(a, &path, o.int("offset")?, o.int("length")?)?;
+            Ok(Value::str(digest(a, &algo, &bytes)?))
         });
     reg!(v, "data", "url_encode", "url_encode(text) -> str", "Percent-encode text for use in a URL.\n  \"https://example.com/search?q={url_encode(query)}\"", |_it, a| {
         a.arity(1, 1)?;

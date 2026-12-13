@@ -1,0 +1,129 @@
+# Summarize what Balm wrote down about its own use: the notes left with `balm feedback`, and,
+# where BALM_LOG was on, the log of runs and their errors (see src/journal.rs).
+#
+#   balm scripts/usage-report.balm            what is new since the last --mark
+#   balm scripts/usage-report.balm --all      everything
+#   balm scripts/usage-report.balm --full     also each failed run, with the program that failed
+#   balm scripts/usage-report.balm --own      include runs made inside the Balm repository itself
+#   balm scripts/usage-report.balm --mark     remember that everything up to now was evaluated
+#
+# It only reads; --mark alone writes one file, $BALM_HOME/evaluated.
+# The output can contain code and paths from other projects: keep it out of commits, issues
+# and documentation.
+
+let opts = parse_args({all: false, full: false, own: false, mark: false})
+let dir = env.BALM_HOME ?? join_path(home(), ".balm")
+let marker = join_path(dir, "evaluated")
+let since = if opts.all || !exists(marker) { 0.0 } else { float(read(marker).trim()) }
+
+fn load(name) {
+    let path = join_path(dir, name)
+    if !exists(path) { return [] }
+    read_lines(path)
+        .map(line => try { from_json(line) })
+        .filter(entry => type(entry) == "record" && entry.get("time", 0) > since)
+}
+
+# Runs made while working on Balm itself are development noise, not usage.
+let repo = abspath(join_path(script_dir(), "..")).lower() + "/"
+let elsewhere = entry => opts.own || !(entry.get("cwd", "").lower() + "/").starts_with(repo)
+let project = entry => basename(entry.get("cwd", "?"))
+
+fn heading(text) {
+    print("\n{style(text, "bold")}\n{"-" * len(text)}")
+}
+
+let notes = load("feedback.jsonl")
+let runs = load("runs.jsonl").filter(elsewhere)
+let failed = runs.filter(r => r.exit != 0)
+
+print("Balm usage report: {dir}")
+print(if since > 0 { "new since {date("%Y-%m-%d %H:%M", since)}" } else { "everything on record" })
+
+heading("Notes ({len(notes)})")
+# what kind each note says it is: the word before its first colon
+let kind_of = n => re_find(n.text, '^([a-z]+):')?.[1] ?? "(no kind)"
+if !notes.is_empty() {
+    print(items(notes.map(kind_of).count_by()).sort(pair => -pair[1]).map(pair => "{pair[0]} {pair[1]}").join(", ") + "\n")
+}
+for n in notes {
+    print("[{n.date[..16]}] {project(n)}  (balm {n.version})")
+    print("  {n.text.replace("\n", "\n  ")}\n")
+}
+
+heading("Runs ({len(runs)}, of which {len(failed)} ended with an error)")
+if !runs.is_empty() {
+    let count = (rs, modes) => len(rs.filter(r => r.mode in modes))
+    let rows = runs.group_by(project).map((name, rs) => ({
+        project: name,
+        runs: len(rs),
+        failed: len(rs.filter(r => r.exit != 0)),
+        dry_runs: len(rs.filter(r => "dry_run" in r)),
+        scripts: count(rs, ["script"]),
+        one_liners: count(rs, ["code", "stdin"]),
+        help: count(rs, ["help", "cheatsheet", "tutorial"]),
+        shell: count(rs, ["shell"]),
+    }))
+    print(table(rows.sort(r => -r.runs)))
+}
+
+# The same mistake made with different names is one finding: `x` and 12 become _ and N.
+let shape = msg => re_replace(re_replace(msg.lines().first() ?? "", '`[^`]*`', '`_`'), '\d+', 'N')
+let errors = runs.map(r => r.errors.map(e => ({...e, project: project(r)}))).flatten()
+
+heading("Errors ({len(errors)})")
+if !errors.is_empty() {
+    let rows = errors.group_by(e => "{e.kind}: {shape(e.msg)}").map((what, es) => ({
+        count: len(es),
+        error: what.truncate(80),
+        example: es[0].get("line", "").trim().truncate(50),
+    }))
+    print(table(rows.sort(r => -r.count)))
+}
+
+fn tally(title, names) {
+    if names.is_empty() { return null }
+    heading(title)
+    for [name, n] in items(names.count_by()).sort(pair => -pair[1]) {
+        print("{n:>4}  {name}")
+    }
+}
+
+let lookups = runs.filter(r => r.mode in ["help", "cheatsheet", "tutorial"])
+tally("Help that was asked for", lookups.filter(r => r.exit == 0).map(r => "{r.mode} {r.target}".trim()))
+tally("Help that does not exist", lookups.filter(r => r.exit != 0).map(r => "{r.mode} {r.target}".trim()))
+tally("Programs that were not found", errors
+    .filter(e => e.kind == "command" && e.msg.starts_with("command not found: "))
+    .map(e => e.msg.strip_prefix("command not found: ")))
+
+# Scripts of other projects that a session re-created in Balm (agents/skill/recreate.md).
+let recreated = join_path(dir, "recreated")
+let ported = if is_dir(recreated) { walk(recreated).filter(f => stat(f).modified > since) } else { [] }
+if !ported.is_empty() {
+    heading("Re-created scripts ({len(ported)})")
+    for f in ported {
+        print("{date("%Y-%m-%d %H:%M", stat(f).modified)}  {len(read_lines(f)):>4} lines  {f}")
+    }
+}
+
+if opts.full {
+    heading("Failed runs")
+    for r in failed {
+        print("[{r.date[..16]}] {project(r)}: {r.mode} {r.target} -> exit {r.exit}")
+        for e in r.errors {
+            print("  {e.kind} error: {e.msg.replace("\n", "\n  ")}")
+            if "hint" in e { print("  hint: {e.hint}") }
+        }
+        if "source" in r {
+            print(r.source.lines().map(l => "    | {l}").join("\n"))
+        }
+        print("")
+    }
+}
+
+if opts.mark {
+    write(marker, "{now()}\n")
+    print("\nMarked: the next report starts from now.")
+} else if !notes.is_empty() || !runs.is_empty() {
+    print("\n(--full shows the failed programs; --mark when these have been dealt with)")
+}

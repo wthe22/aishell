@@ -146,6 +146,7 @@ fn sugar(it: &Interp, line: &str) -> Sugar {
 }
 
 fn report(e: &BalmError) {
+    crate::journal::error(e);
     eprint!("{}", e.render(builtins::core::use_color(std::io::stderr().is_terminal())));
 }
 

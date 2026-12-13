@@ -6,6 +6,23 @@ assert_eq(to_json([1, 2.5, "s", true, null]), '[1,2.5,"s",true,null]')
 assert_eq(to_json("quote\" slash\\ nl\n tab\t uni é"), '"quote\" slash\\ nl\n tab\t uni é"')
 assert_eq(to_json({a: {b: [1]}}, 2), "\{\n  \"a\": \{\n    \"b\": [\n      1\n    ]\n  }\n}")
 assert_eq(to_json({}), "\{}")
+# {ascii: true}: everything outside ASCII as \uXXXX, beyond U+FFFF as two halves (Python's default)
+let wide = {"Café": ["🍕 x", "tab\t", "del\u{7f}"]}
+assert_eq(to_json(wide), '{"Café":["🍕 x","tab\t","del' + "\u{7f}" + '"]}')
+assert_eq(to_json(wide, {ascii: true}), '{"Caf\u00e9":["\ud83c\udf55 x","tab\t","del\u007f"]}')
+assert_eq(to_json(wide, {ascii: false}), to_json(wide))
+assert_eq(to_json({"é": 1}, 2, {ascii: true}), "\{\n  \"\\u00e9\": 1\n}")
+assert_eq(from_json(to_json(wide, {ascii: true})), wide)
+assert_eq(to_json("\u{8}\u{c}\u{1}"), '"\b\f\u0001"')
+assert_eq(try { to_json(1, {asci: true}) } catch e { e.msg }, "to_json(): unknown option `asci`")
+let jdir = tempdir()
+write_json("{jdir}/a.json", {"é": [1]}, {ascii: true})
+assert_eq(read("{jdir}/a.json"), "\{\n  \"\\u00e9\": [\n    1\n  ]\n}\n")
+write_json("{jdir}/b.json", {"é": [1]}, 0, {ascii: true})
+assert_eq(read("{jdir}/b.json"), '{"\u00e9":[1]}' + "\n")
+write_json("{jdir}/c.json", {"é": [1]}, 0)
+assert_eq(read("{jdir}/c.json"), '{"é":[1]}' + "\n")
+assert(rm(jdir))
 assert_eq(to_json([]), "[]")
 assert_eq(to_json(1.0), "1.0")
 assert_eq(from_json('{"a": [1, 2.5, "x", true, null], "b": {"c": {}}}'), {a: [1, 2.5, "x", true, null], b: {c: {}}})
@@ -33,6 +50,10 @@ assert_eq(rows, [
 assert_eq(from_csv(csv, {header: false})[0], ["name", "age", "note"])
 assert_eq(from_csv("a\tb\n1\t2\n", {sep: "\t"}), [{a: "1", b: "2"}])
 assert_eq(from_csv("a,b\r\n1,2\r\n"), [{a: "1", b: "2"}])
+# no column is lost: a repeated name gets a number, a missing one is named by its place
+assert_eq(from_csv("id,x,id,,id\n1,2,3,4,5\n"), [{id: "1", x: "2", id_2: "3", col4: "4", id_3: "5"}])
+assert_eq(from_csv("a\n\n1\n\n", {header: false}), [["a"], ["1"]])
+assert_eq(to_csv([[" lead", "trail ", "in side", "", "a,b"]]), "\" lead\",\"trail \",in side,,\"a,b\"\n")
 assert_eq(from_csv("a,b\n\"multi\nline\",2\n")[0].a, "multi\nline")
 assert_eq(to_csv(rows), csv)
 assert_eq(to_csv([[1, "x"], [2, "y,z"]]), "1,x\n2,\"y,z\"\n")
@@ -50,6 +71,37 @@ let bad64 = try { base64_decode("!!!") } catch e { e.msg }
 assert(bad64.contains("base64"), bad64)
 assert_eq(sha256("hello"), "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
 assert_eq(sha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+assert_eq(hash("hello"), sha256("hello"))
+assert_eq(hash("abc", "sha1"), "a9993e364706816aba3e25717850c26c9cd0d89d")
+assert_eq(hash("", "sha1"), "da39a3ee5e6b4b0d3255bfef95601890afd80709")
+assert_eq(hash("abc", "md5"), "900150983cd24fb0d6963f7d28e17f72")
+assert_eq(hash("", "MD5"), "d41d8cd98f00b204e9800998ecf8427e")
+assert_eq(hash("The quick brown fox jumps over the lazy dog", "SHA-1"), "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12")
+assert_eq(hash("héllo 😀", "md5"), hash("héllo 😀", "md5"))
+let bad_hash = try { hash("x", "crc32") } catch e { e }
+assert_eq([bad_hash.msg, bad_hash.hint], ["hash(): unknown hash `crc32`", "the hashes are: sha256 (the default), sha1, md5"])
+
+# --- toml
+let cfg = from_toml('''
+    title = "demo"   # a comment
+    [server]
+    port = 8_080
+    hosts = ["a", "b"]
+    started = 2026-01-02T03:04:05Z
+    path = 'C:\dir'
+    [[job]]
+    name = "one"
+    [[job]]
+    name = "two"
+    opts = { fast = true, ratio = 1.5 }
+''')
+assert_eq(cfg.title, "demo")
+assert_eq(cfg.server, {port: 8080, hosts: ["a", "b"], started: "2026-01-02T03:04:05Z", path: 'C:\dir'})
+assert_eq(cfg.job.map(j => j.name), ["one", "two"])
+assert_eq(cfg.job[1].opts, {fast: true, ratio: 1.5})
+assert_eq(from_toml(""), {})
+let bad_toml = try { from_toml("a = 1\na = 2") } catch e { e }
+assert_eq([bad_toml.kind, bad_toml.msg], ["toml", "from_toml(): line 2: the key `a` is already set"])
 assert_eq(url_encode("a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9")
 assert_eq(url_decode("a%20b%26c+d%C3%A9"), "a b&c dé")
 assert_eq(url_decode(url_encode("100% sure? yes/no")), "100% sure? yes/no")

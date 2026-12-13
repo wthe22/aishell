@@ -481,6 +481,100 @@ error messages are colored when they go to a terminal, and plain when they are p
 redirected. `NO_COLOR=1` turns the colors off everywhere; `FORCE_COLOR=1`
 keeps them on when piping.
 
+## Dry run
+
+`balm --dry-run script.balm` (or `-n`) runs a script without letting it change anything. Reading
+and computing happen as usual; every step that would change something is written to stderr as
+one line and left out, and the script goes on as if the step had worked. Its later steps find
+what the earlier ones would have done, so the list is the list of a real run:
+
+```text
+$ balm --dry-run release.balm 0.2.0
+dry run: run git status --short
+dry run: edit app.toml (1 replacement)
+dry run: delete dist (directory, 2 files)
+dry run: run cargo build --release
+dry run: write dist/VERSION (6 bytes, new file)
+dry run: run git tag v0.2.0
+released 0.2.0
+dry run: the 6 steps listed above were not carried out (paths are relative to /home/me/app)
+```
+
+The list is the point: it is what a real run would touch, there to be read before the real run
+is made. Paths inside the directory the run started in are shown relative to it (also after a
+`cd()` in the script), all others in full.
+
+- **What is listed:** files written (`write`, `write_lines`, `write_json`, `append`, `edit`,
+  `touch`, `tempfile`), directories made (`mkdir`, `tempdir`), `rm`, `cp`, `mv`, `chmod`,
+  `download`, a `fetch` that is not a GET or HEAD, and every program: `$`, `$( )`, `$?( )`,
+  `run()` and `spawn()`, with the files their output is redirected to. A step that would change
+  nothing (`mkdir` of a directory that exists, `rm` of a path that does not) is not listed.
+- **What still happens:** everything that only reads (`read`, `ls`, `glob`, `grep`, a GET
+  request), printing, `sleep()`, and what only concerns the running script (`cd()`, `env.X = ...`).
+- **What a skipped step returns:** what it returns when it works. `rm` gives true, `write` and
+  `cp` their path, `edit` its count; captured output is `""`, and `$?( )` and `run()` give
+  `{ok: true, code: 0, out: "", err: ""}`.
+- **What still fails:** whatever Balm checks before it acts. A program that does not exist is
+  `command not found` (with the same hints), `rm` refuses what it always refuses, `cp` and `mv`
+  need their source, `edit` must find its text. The exit code is the one of a real run that got
+  as far.
+- **The dry run remembers its own steps.** After `mkdir("out")` the directory is there for
+  `exists`, `ls`, `glob` and `cd`; a file the script wrote, copied or moved reads back with the
+  content it would have; what it deleted is gone. So a script that numbers files until a name
+  is free, or makes a backup and reads it again, lists the same steps and prints the same text
+  as in a real run. This holds for Balm's own functions; a program that `--allow` lets run
+  looks at the disk, where nothing has changed. While the script is in a directory that is not
+  there yet (`mkdir` then `cd`), such a program is listed and not started: it would answer for
+  another place.
+- **What it cannot know** is what a program or a download would have produced. A file that a
+  command's output is redirected to (or `download()` saves) is known to be there, and reading it
+  fails with `only a real run can tell what is in it`. A branch on a skipped command's output
+  sees `""`, and a file a skipped program would have made is missing: such an error ends with a
+  note that this is a dry run. The list up to that point is still right. (A file of more than
+  64 MB that the script writes is also only known by its size.)
+
+Balm cannot know what a program does, so by default none is started. Name the ones that only
+read, before the script, and they really run:
+
+```sh
+balm --dry-run --allow "git status" --allow "git ls-files" release.balm 0.2.0
+```
+
+A command is allowed when it begins with those words (`git status --short` is; `git push` is
+not), a pipeline when all of its commands are and nothing is redirected to a file. A Balm
+started that way is a dry run too. Allowing a command is your word that it changes nothing:
+Balm starts it as it is.
+
+`BALM_DRY_RUN=1` in the environment makes every run a dry run, however Balm is started. The
+dry run is a preview and not a sandbox: it lists what Balm
+itself would do, with one line per program whatever that program then does. That the list is
+what a real run changes is tested function by function (run both ways, results compared); a
+difference is a bug worth reporting. Balm's own notes and log (below) are written as usual.
+
+## Feedback and the run log
+
+Balm can write down how it is used, for whoever improves it. Both records are files on your own
+machine, in `~/.balm` (or the directory named by `BALM_HOME`); nothing is ever sent anywhere.
+
+- `balm feedback "text"` keeps a note in `feedback.jsonl`, with the time, the Balm version and
+  the directory it was left from. A long note can come from stdin (`balm feedback < note.txt`);
+  `balm feedback` alone says where the notes are and how many there are.
+- With `BALM_LOG=1` in the environment, every run adds one line to `runs.jsonl`: what was run
+  (a script, `-c` code, a help topic), how long it took, its exit code, the errors it showed and
+  the text of the program. `BALM_LOG=path/to/file` logs to that file instead. It is off unless
+  you set it, and it never changes a run: a line that cannot be written is dropped.
+
+Both files hold one JSON record per line, so Balm reads them itself:
+
+```balm
+let runs = read_lines(join_path(home(), ".balm/runs.jsonl")).map(from_json)
+print(runs.filter(r => r.exit != 0).map(r => r.errors.map(e => e.kind)).flatten().count_by())
+```
+
+`scripts/usage-report.balm` in Balm's repository turns them into a report; `agents/` there
+describes how to have a coding agent use Balm and leave such notes. The log contains the
+programs that were run and the paths they ran in: treat it as private.
+
 ## Not supported, on purpose
 
 Each of these produces an error that explains the Balm way, so you do not need to memorize the

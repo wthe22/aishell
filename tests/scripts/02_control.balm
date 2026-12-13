@@ -326,3 +326,56 @@ let semi = 1; let colon = 2
 assert_eq(semi + colon, 3)
 
 print("ok 02_control")
+
+# --- each loop iteration has its own scope (the interpreter reuses one when nothing kept it)
+let makers = []
+for i in range(3) { makers.push(() => i * 10) }
+assert_eq(makers.map(f => f()), [0, 10, 20])
+let seen = []
+let shadowed = "outer"
+for i in range(3) {
+    seen.push(shadowed)             # the `let` of the last iteration is forgotten
+    let shadowed = "inner {i}"
+}
+assert_eq(seen, ["outer", "outer", "outer"])
+let kept = []
+let k = 0
+while k < 3 {
+    let twice = k * 2
+    if k != 1 { kept.push(() => twice) }   # some iterations are kept, some are not
+    k += 1
+}
+assert_eq(kept.map(f => f()), [0, 4])
+let before = []
+let w = 0
+let late = "outer"
+while w < 2 {
+    before.push(late)
+    let late = "inner"
+    w += 1
+}
+assert_eq(before, ["outer", "outer"])
+let pairs = []
+for [a, b] in [[1, 2], [3, 4]] {
+    let sum = a + b
+    pairs.push(() => "{a}+{b}={sum}")
+}
+assert_eq(pairs.map(f => f()), ["1+2=3", "3+4=7"])
+let total = 0
+for i, x in [5, 6, 7] {
+    if i > 0 { total += x } else { total -= 1 }    # blocks without `let` share the scope around them
+    let i = 100                                     # shadowing the loop variable lasts one iteration
+    total += i
+}
+assert_eq(total, 312)
+let order = []
+fn with_defers() {
+    for i in range(3) {
+        let label = "d{i}"
+        defer order.push(label)     # a defer keeps the scope of its iteration
+    }
+}
+with_defers()
+assert_eq(order, ["d2", "d1", "d0"])
+let name_err = try { for i in range(2) { if i == 1 { print(only_first) }; let only_first = 1 } } catch e { e.kind }
+assert_eq(name_err, "name")

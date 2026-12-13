@@ -36,6 +36,16 @@ assert_eq(st.size, 14)
 assert(st.is_file && !st.is_dir)
 assert(st.modified > 1700000000)
 assert_eq(stat(tmp).type, "dir")
+assert_eq([st.hidden, st.system, st.readonly], [false, false, false])
+let secret = write("{tmp}/.secret", "x")
+if os() == "windows" {
+    assert_eq(stat(secret).hidden, false)      # there, hidden is an attribute and not a name
+    $ attrib +h +s {native_path(secret)}
+    assert_eq([stat(secret).hidden, stat(secret).system], [true, true])
+} else {
+    assert_eq([stat(secret).hidden, stat(secret).system], [true, false])
+}
+assert(rm(secret) && !exists(secret))           # hidden and system files are deleted like any other
 touch("{tmp}/empty.txt")
 assert_eq(stat("{tmp}/empty.txt").size, 0)
 assert_eq(read("{tmp}/empty.txt"), "")
@@ -175,6 +185,28 @@ write_json("{tmp}/data.json", {name: "x", list: [1, 2.5, null, true], nested: {k
 assert_eq(read_json("{tmp}/data.json"), {name: "x", list: [1, 2.5, null, true], nested: {k: "v"}})
 assert(read("{tmp}/data.json").ends_with("}\n"))
 assert_eq(hash_file(f), sha256(read(f)))
+
+# --- hashing a part of a file, and other hashes
+let digits = write("{tmp}/digits.txt", "0123456789")
+assert_eq(hash_file(digits, {length: 4}), sha256("0123"))
+assert_eq(hash_file(digits, {offset: 4, length: 3}), sha256("456"))
+assert_eq(hash_file(digits, {offset: -3}), sha256("789"))
+assert_eq(hash_file(digits, {offset: -99}), sha256("0123456789"))
+assert_eq(hash_file(digits, {offset: 8, length: 99}), sha256("89"))
+assert_eq(hash_file(digits, {offset: 99}), sha256(""))
+assert_eq(hash_file(digits, {algo: "sha1"}), hash("0123456789", "sha1"))
+assert_eq(hash_file(digits, {algo: "md5", length: 2}), hash("01", "md5"))
+assert_eq(try { hash_file(digits, {length: -1}) } catch e { e.msg }, "hash_file(): the length option cannot be negative")
+assert_eq(try { hash_file(digits, {start: 1}) } catch e { e.msg }, "hash_file(): unknown option `start`")
+
+# --- toml files
+write("{tmp}/c.toml", "[tool]\nname = 'x'\nports = [80, 443]\n")
+assert_eq(read_toml("{tmp}/c.toml"), {tool: {name: "x", ports: [80, 443]}})
+write("{tmp}/bad.toml", "ok = 1\nname = x\n")
+let bad_toml = try { read_toml("{tmp}/bad.toml") } catch e { e }
+assert_eq(bad_toml.kind, "toml")
+assert(bad_toml.msg.ends_with("bad.toml: line 2: `x` is not a value (text needs quotes: \"x\")"), bad_toml.msg)
+assert_eq(try { read_toml("{tmp}/none.toml") } catch e { e.kind }, "io")
 
 print("ok 05_files")
 

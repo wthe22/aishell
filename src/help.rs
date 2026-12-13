@@ -161,6 +161,10 @@ USAGE
   balm -c 'code' [args]      run code given on the command line
   balm - [args]              run a script read from stdin
   balm --check file...       check syntax without running anything
+  balm --dry-run ...         run, but change nothing and start no program: each such step is
+                             listed on stderr (`dry run: delete ...`) and skipped. Also -n.
+                             Add --allow 'git status' (before the script) for commands that only
+                             read and may really run. BALM_DRY_RUN=1 makes every run a dry run.
 
 HELP  (inside the interactive shell, type the same words without `balm`)
   balm tutorial              a guided tour in {chapters} short chapters; `balm tutorial 2` shows one
@@ -169,7 +173,12 @@ HELP  (inside the interactive shell, type the same words without `balm`)
   balm help                  list of sections and every built-in function
   balm help <function>       documentation of one function, e.g. `balm help split`
   balm help <category>       functions of one category, e.g. `balm help files`
-  balm help --markdown       the full function reference as Markdown",
+  balm help --markdown       the full function reference as Markdown
+
+FEEDBACK
+  balm feedback <text>       leave a note about Balm for whoever improves it; it is kept on this
+                             machine (in ~/.balm, or $BALM_HOME), like the log of runs and their
+                             errors that Balm keeps there only if you set BALM_LOG=1",
         ver = env!("CARGO_PKG_VERSION"),
         chapters = chapters().len()
     )

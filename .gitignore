@@ -9,6 +9,13 @@
 *.exe
 *.wasm
 
+# Balm's usage log, notes and re-created scripts live in ~/.balm and hold code and paths of
+# other projects. Should a copy ever land here, it must not be committed.
+/.balm/
+feedback.jsonl
+runs.jsonl
+/recreated/
+
 # Written by editors/zed/setup.balm for one machine (extension.toml holds a local path),
 # and Zed's build output.
 /editors/zed/extension.toml

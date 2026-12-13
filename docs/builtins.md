@@ -8,7 +8,7 @@ A `?` after a parameter means it is optional. From the command line, `balm help 
 - [Output and input](#output-and-input): [`print`](#print) [`printn`](#printn) [`eprint`](#eprint) [`dbg`](#dbg) [`input`](#input) [`read_stdin`](#read_stdin) [`confirm`](#confirm) [`style`](#style) [`table`](#table)
 - [Types and conversion](#types-and-conversion): [`type`](#type) [`str`](#str) [`repr`](#repr) [`int`](#int) [`float`](#float) [`len`](#len) [`is_empty`](#is_empty) [`clone`](#clone) [`range`](#range)
 - [Strings](#strings): [`upper`](#upper) [`lower`](#lower) [`capitalize`](#capitalize) [`trim`](#trim) [`trim_start`](#trim_start) [`trim_end`](#trim_end) [`split`](#split) [`lines`](#lines) [`chars`](#chars) [`join`](#join) [`replace`](#replace) [`starts_with`](#starts_with) [`ends_with`](#ends_with) [`strip_prefix`](#strip_prefix) [`strip_suffix`](#strip_suffix) [`repeat`](#repeat) [`pad_left`](#pad_left) [`pad_right`](#pad_right) [`truncate`](#truncate) [`indent`](#indent) [`dedent`](#dedent) [`ord`](#ord) [`chr`](#chr) [`format`](#format) [`version_cmp`](#version_cmp) [`human_size`](#human_size) [`human_duration`](#human_duration)
-- [Regular expressions](#regular-expressions): [`re_test`](#re_test) [`re_find`](#re_find) [`re_groups`](#re_groups) [`re_find_all`](#re_find_all) [`re_replace`](#re_replace) [`re_split`](#re_split) [`re_escape`](#re_escape)
+- [Regular expressions](#regular-expressions): [`re_test`](#re_test) [`re_find`](#re_find) [`re_groups`](#re_groups) [`re_find_all`](#re_find_all) [`re_replace`](#re_replace) [`re_matches`](#re_matches) [`re_split`](#re_split) [`re_escape`](#re_escape)
 - [Lists](#lists): [`push`](#push) [`pop`](#pop) [`insert`](#insert) [`remove`](#remove) [`concat`](#concat) [`first`](#first) [`last`](#last) [`take`](#take) [`skip`](#skip) [`slice`](#slice) [`reverse`](#reverse) [`sort`](#sort) [`sort_by`](#sort_by) [`unique`](#unique) [`flatten`](#flatten) [`zip`](#zip) [`enumerate`](#enumerate) [`chunk`](#chunk) [`map`](#map) [`filter`](#filter) [`reduce`](#reduce) [`each`](#each) [`find`](#find) [`find_index`](#find_index) [`any`](#any) [`all`](#all) [`flat_map`](#flat_map) [`group_by`](#group_by) [`count_by`](#count_by) [`partition`](#partition) [`contains`](#contains) [`index_of`](#index_of) [`count`](#count)
 - [Records](#records): [`keys`](#keys) [`values`](#values) [`items`](#items) [`from_items`](#from_items) [`has`](#has) [`get`](#get) [`dig`](#dig) [`merge`](#merge) [`pick`](#pick) [`omit`](#omit) [`map_values`](#map_values)
 - [Math](#math): [`sum`](#sum) [`avg`](#avg) [`min`](#min) [`max`](#max) [`min_by`](#min_by) [`max_by`](#max_by) [`abs`](#abs) [`floor`](#floor) [`ceil`](#ceil) [`round`](#round) [`sqrt`](#sqrt) [`log`](#log) [`random`](#random) [`random_int`](#random_int) [`shuffle`](#shuffle) [`choice`](#choice)
@@ -17,7 +17,7 @@ A `?` after a parameter means it is optional. From the command line, `balm help 
 - [Processes](#processes): [`run`](#run) [`spawn`](#spawn) [`wait`](#wait) [`kill`](#kill) [`is_running`](#is_running) [`pid`](#pid) [`which`](#which)
 - [System and environment](#system-and-environment): [`os`](#os) [`arch`](#arch) [`cpu_count`](#cpu_count) [`term_size`](#term_size) [`exe_path`](#exe_path) [`script_path`](#script_path) [`script_dir`](#script_dir) [`parse_args`](#parse_args)
 - [Time](#time): [`sleep`](#sleep) [`now`](#now) [`clock`](#clock) [`date`](#date) [`date_utc`](#date_utc) [`parse_date`](#parse_date)
-- [Data formats and encoding](#data-formats-and-encoding): [`to_json`](#to_json) [`from_json`](#from_json) [`read_json`](#read_json) [`write_json`](#write_json) [`from_csv`](#from_csv) [`to_csv`](#to_csv) [`base64_encode`](#base64_encode) [`base64_decode`](#base64_decode) [`sha256`](#sha256) [`hash_file`](#hash_file) [`url_encode`](#url_encode) [`url_decode`](#url_decode) [`uuid`](#uuid)
+- [Data formats and encoding](#data-formats-and-encoding): [`to_json`](#to_json) [`from_json`](#from_json) [`read_json`](#read_json) [`write_json`](#write_json) [`from_toml`](#from_toml) [`read_toml`](#read_toml) [`from_csv`](#from_csv) [`to_csv`](#to_csv) [`base64_encode`](#base64_encode) [`base64_decode`](#base64_decode) [`sha256`](#sha256) [`hash`](#hash) [`hash_file`](#hash_file) [`url_encode`](#url_encode) [`url_decode`](#url_decode) [`uuid`](#uuid)
 - [Network](#network): [`fetch`](#fetch) [`download`](#download)
 - [Control and testing](#control-and-testing): [`assert`](#assert) [`assert_eq`](#assert_eq) [`exit`](#exit) [`help`](#help) [`import`](#import) [`timeout`](#timeout) [`retry`](#retry)
 
@@ -639,6 +639,21 @@ refer to groups ($$ is a literal dollar), or a function that receives [whole, gr
 ```balm
 re_replace("2026-03-01", '(\d+)-(\d+)-(\d+)', '$3/$2/$1')
 re_replace(text, '\d+', m => str(int(m[0]) * 2))
+```
+
+### re_matches
+
+```
+re_matches(text, pattern) -> list
+```
+
+All matches with their positions: a list of {text, start, end, groups} records. `start` and `end` count  
+characters like slice() does, so text[m.start..m.end] == m.text; `groups` lists the capture groups (null  
+for one that did not take part). Use it where another regex dialect needs look-ahead: the text between  
+this match and the next is text[m.end..next.start].  
+
+```balm
+re_matches("a1 b22", '\d+')  # [{text: "1", start: 1, end: 2, groups: []}, {text: "22", start: 4, end: 6, groups: []}]
 ```
 
 ### re_split
@@ -1387,7 +1402,8 @@ write_lines("names.txt", names.sort())
 append(path, text) -> path
 ```
 
-Append text to a file (creating it and its parent directories if needed).  
+Append text to a file (creating it and its parent directories if needed). Every call opens the file:  
+for thousands of lines, collect them and write once (write_lines), or append a block at a time.  
 
 ```balm
 append("build.log", "{date()} ok\n")
@@ -1424,6 +1440,8 @@ ls(dir?) -> list
 ```
 
 Entries of a directory (default: the current one) as sorted paths, including hidden ones.  
+Sorted as text, so upper case comes before lower case; for the order a file manager shows,  
+sort again: ls(dir).sort(p => basename(p).lower()).  
 Each result is usable as-is: ls("src") gives ["src/main.rs", ...].  
 
 ```balm
@@ -1437,7 +1455,8 @@ walk(dir?, options?) -> list
 ```
 
 All files under a directory, recursively, as sorted paths. Hidden entries (starting with `.`) are skipped.  
-Options: {dirs: true} also lists directories, {hidden: true} includes hidden entries,  
+Options: {dirs: true} also lists directories, {hidden: true} includes hidden entries (for the Windows "hidden"  
+attribute, which this does not look at, test stat(path).hidden),  
 {depth: n} limits how deep it goes (1 = only the directory's own entries). Links to directories are listed, not followed.  
 
 ```balm
@@ -1452,6 +1471,7 @@ glob(pattern) -> list
 
 Paths matching a wildcard pattern, sorted. `*` matches within a name, `**` matches any depth of directories,  
 `?` one character, `[a-z]` a character class. Hidden entries only match patterns that spell out the dot.  
+On Windows upper and lower case match each other (`*.txt` finds `A.TXT`), as file names do there.  
 Returns an empty list when nothing matches.  
 
 ```balm
@@ -1505,6 +1525,7 @@ cp(source, destination) -> path
 
 Copy a file, or a directory with its contents. The destination is the exact new path;  
 end it with `/` to copy *into* a directory instead. Missing parent directories are created. Returns the new path.  
+A file that is already at the destination is replaced without a question (test with exists() first to keep it).  
 
 ```balm
 cp("a.txt", "backup/a.txt")
@@ -1519,7 +1540,7 @@ mv(source, destination) -> path
 ```
 
 Move or rename a file or directory. The destination is the exact new path; end it with `/` to move *into* a directory.  
-Returns the new path.  
+Returns the new path. A file that is already at the destination is replaced without a question.  
 
 ```balm
 mv("draft.md", "final.md")
@@ -1532,8 +1553,10 @@ mv("final.md", "archive/")
 stat(path) -> record
 ```
 
-Information about a path: {type: "file"|"dir"|"link", size, modified, is_file, is_dir, readonly}.  
-`size` is in bytes, `modified` is seconds since the epoch (see date()). Fails if the path does not exist.  
+Information about a path: {type: "file"|"dir"|"link", size, modified, is_file, is_dir, readonly, hidden, system}.  
+`size` is in bytes, `modified` is seconds since the epoch (see date()). `hidden` and `system` are the Windows  
+file attributes; elsewhere a name starting with a dot is hidden and nothing is system. To change those  
+attributes, call the system's program ($ attrib +h file). Fails if the path does not exist.  
 
 ```balm
 stat("Cargo.toml").size
@@ -1644,7 +1667,7 @@ dirname("src/main.rs")  # "src"
 ext(path) -> str
 ```
 
-The file extension without the dot ("" if there is none).  
+The file extension without the dot ("" if there is none; a name that only starts with a dot, like ".gitignore", has none).  
 
 ```balm
 ext("archive.tar.gz")  # "gz"
@@ -1871,7 +1894,8 @@ $ make -j{cpu_count()}
 term_size() -> {cols, rows} | null
 ```
 
-Size of the terminal that output goes to, or null when stdout is a file or a pipe.  
+Size of the terminal that output goes to, or null when stdout is a file or a pipe  
+(so `term_size() != null` asks: is a person reading this in a terminal?).  
 
 ```balm
 let width = term_size()?.cols ?? 80
@@ -1997,6 +2021,7 @@ parse_date(text, format?) -> float
 
 Parse a date/time into seconds since the epoch. Without a format, accepts ISO 8601 / RFC 3339 and  
 common forms like "2026-03-01" or "2026-03-01 14:05:09" (local time unless an offset is given).  
+With a format the text must have exactly that form: parse_date("2026/03/01", "%Y/%m/%d").  
 
 ```balm
 let age_days = (now() - parse_date("2026-01-01")) / 86400
@@ -2007,14 +2032,17 @@ let age_days = (now() - parse_date("2026-01-01")) / 86400
 ### to_json
 
 ```
-to_json(value, indent?) -> str
+to_json(value, indent?, {ascii}?) -> str
 ```
 
 Convert a value to JSON text. With `indent` (a number of spaces) the output is pretty-printed.  
+Characters outside ASCII are written as they are; with {ascii: true} they become \uXXXX escapes,  
+which is what Python's json.dump writes by default.  
 
 ```balm
 to_json({name: "x", tags: [1, 2]})     # {"name":"x","tags":[1,2]}
 to_json(config, 2)
+to_json("café", {ascii: true})          # "caf\u00e9"
 ```
 
 ### from_json
@@ -2045,13 +2073,39 @@ let cfg = read_json("config.json")
 ### write_json
 
 ```
-write_json(path, value, indent?) -> path
+write_json(path, value, indent?, {ascii}?) -> path
 ```
 
 Write a value to a file as JSON (pretty-printed with 2 spaces by default; pass 0 for compact), with a trailing newline.  
+{ascii: true} writes characters outside ASCII as \uXXXX escapes (see to_json).  
 
 ```balm
 write_json("out/result.json", {ok: true, count: n})
+```
+
+### from_toml
+
+```
+from_toml(text) -> record
+```
+
+Parse TOML text: tables become records, arrays lists. Dates and times stay strings, as written.  
+An error names the line. (There is no to_toml: write settings as JSON, or edit() the file.)  
+
+```balm
+from_toml(read("Cargo.toml")).package.version
+```
+
+### read_toml
+
+```
+read_toml(path) -> record
+```
+
+Read and parse a TOML file (see from_toml).  
+
+```balm
+let name = read_toml("pyproject.toml").project.name
 ```
 
 ### from_csv
@@ -2062,6 +2116,8 @@ from_csv(text, options?) -> list
 
 Parse CSV text. By default the first row is the header and each following row becomes a record of strings.  
 Options: {header: false} returns a list of lists instead; {sep: "\t"} sets the separator.  
+Blank lines are skipped. A column name that comes again gets a number (id, id_2, id_3), and a column  
+without a name is called col<N>, so no column is lost.  
 
 ```balm
 for row in from_csv(read("users.csv")) { print(row.email) }
@@ -2074,7 +2130,8 @@ to_csv(rows, options?) -> str
 ```
 
 Convert a list of records (a header row is added) or a list of lists to CSV text.  
-Options: {sep: "\t"}, {header: false}.  
+Options: {sep: "\t"}, {header: false}. A field is put in quotes when it holds the separator, a quote  
+or a line break, or begins or ends with a space. Lines end with \n.  
 
 ```balm
 write("report.csv", to_csv(results))
@@ -2112,16 +2169,33 @@ SHA-256 digest of a string, as lowercase hex.
 sha256("hello")
 ```
 
+### hash
+
+```
+hash(text, algo?) -> str
+```
+
+Digest of a string as lowercase hex: "sha256" (the default), "sha1" or "md5".  
+sha1 and md5 are for checksums that others publish, not for anything secret.  
+
+```balm
+hash("hello", "md5")  # "5d41402abc4b2a76b9719d911017c592"
+```
+
 ### hash_file
 
 ```
-hash_file(path) -> str
+hash_file(path, options?) -> str
 ```
 
-SHA-256 digest of a file's bytes, as lowercase hex (to verify downloads or detect changes).  
+Digest of a file's bytes, as lowercase hex (to verify downloads, detect changes, find duplicates).  
+Options: {algo: "sha256" | "sha1" | "md5"} (default sha256), and {offset, length} to hash only a part  
+without reading the rest: a negative offset counts from the end, and a part that reaches past the end is what is there.  
 
 ```balm
 assert_eq(hash_file("tool.zip"), expected_sha)
+hash_file(f, {length: 4096})                   # the first 4 KB: a quick first test for equal files
+hash_file(f, {algo: "md5", offset: -1024})     # the last KB
 ```
 
 ### url_encode

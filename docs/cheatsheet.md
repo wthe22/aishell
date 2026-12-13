@@ -20,7 +20,12 @@ balm - [args] < script       run stdin, e.g. a heredoc:  balm - <<'EOF' ... EOF
 balm                         REPL: echoes values, bare program names run, `cd dir`, and the
                              help words without `balm`: `help x`, `cheatsheet`, `tutorial`
 balm --check a.balm b.balm   syntax check only
+balm --dry-run a.balm [args] change nothing, start no program: each such step is listed on stderr
+                             (`dry run: delete build (directory, 3 files)`) and skipped. Also -n.
+                             `--allow "git status"` before the script: commands beginning so
+                             really run. BALM_DRY_RUN=1 makes every run a dry run.
 balm help [name|word]        balm cheatsheet [section]        balm tutorial [chapter]
+balm feedback "text"         leave a note for whoever improves Balm (kept in ~/.balm, never sent)
 exit code: 0 ok | uncaught command failure -> that command's code | other error -> 1
            syntax error, unreadable script, parse_args usage error -> 2 | exit(n) -> n
 ```
@@ -113,6 +118,7 @@ re_find_all("a=1,b=2", '(\w)=(\d)')  # => [["a=1", "a", "1"], ["b=2", "b", "2"]]
 re_replace("2026-03-01", '(\d+)-(\d+)-(\d+)', '$3/$2/$1')  # => "01/03/2026"
 re_groups("ERROR disk", '(?P<level>\w+) (?P<what>.+)')  # => {level: "ERROR", what: "disk"}
 re_split("a1b22c", '\d+')  # => ["a", "b", "c"]
+re_matches("a1 b22", '\d+').map(m => [m.text, m.start, m.end])  # => [["1", 1, 2], ["22", 4, 6]]  # also m.groups
 ```
 
 Format spec after `:` is `[[fill]align][+][0][width][,][.precision][type]`, align `< > ^`,
@@ -287,14 +293,18 @@ glob("**/*.txt")  # => ["d/a.txt"]  # [] when nothing matches
 grep('t.o', "d")  # => [{file: "d/a.txt", line: 2, text: "two"}]
 edit("d/a.txt", "two", "2")  # => 1  # exact text; error if absent or ambiguous; {all: true}
 cp("d/a.txt", "e/")  # => "e/a.txt"  # trailing / = into that directory; same for mv
-stat("d/a.txt").size  # => 6  # also .modified (epoch seconds) .type .is_dir
+stat("d/a.txt").size  # => 6  # also .modified (epoch seconds) .type .is_dir .readonly .hidden
 [basename("x/y.tar.gz"), dirname("x/y.tar.gz"), ext("x/y.tar.gz"), stem("x/y.tar.gz")]  # => ["y.tar.gz", "x", "gz", "y.tar"]
 [join_path("a", "b.txt"), with_ext("a/b.txt", "md"), relpath("a/b/c", "a")]  # => ["a/b.txt", "a/b.md", "b/c"]
 join_path("a", null)  # !> type error  # path parts must be str: a null never becomes a directory named "null"
 rm("d")  # => true  # recursive; false if it was not there; refuses cwd, home and roots
 to_json({a: 1, b: [true, null]})  # => '{"a":1,"b":[true,null]}'  # to_json(v, 2) pretty-prints
+to_json("café", {ascii: true})  # => '"caf\u00e9"'  # as Python's json.dump writes it; also write_json(p, v, {ascii: true})
 from_json('{"a": {"b": [1, 2]}}').a.b[0]  # => 1
-from_csv("n,v\na,1\n")  # => [{n: "a", v: "1"}]  # fields are always str
+from_toml("[package]\nname = 'x'\ntags = [1, 2]").package  # => {name: "x", tags: [1, 2]}  # read_toml(path); no to_toml
+hash("abc", "sha1")  # => "a9993e364706816aba3e25717850c26c9cd0d89d"  # sha256 (default), sha1, md5
+from_csv("n,v\na,1\n")  # => [{n: "a", v: "1"}]  # fields are always str; blank lines are skipped
+from_csv("id,id\n1,2\n")  # => [{id: "1", id_2: "2"}]  # a repeated column name gets a number
 to_csv([{n: "a", v: 1, tags: ["x", "y"].join(";")}])  # => "n,v,tags\na,1,x;y\n"  # join lists yourself
 table([{name: "a", n: 1}, {name: "bb", n: 22}])  # => "name   n\n----  --\na      1\nbb    22"
 [human_size(1536), human_duration(75), date_utc("%Y-%m-%d %H:%M", 0)]  # => ["1.5 KB", "1m 15s", "1970-01-01 00:00"]
@@ -304,12 +314,16 @@ table([{name: "a", n: 1}, {name: "bb", n: 22}])  # => "name   n\n----  --\na    
 ```text
 paths      always "/" in results, both separators accepted; native_path(p) for picky programs
 temp       let t = tempdir(); defer rm(t)        tempfile(".json")
+hashes     hash_file(path) is sha256 of the whole file; {algo: "sha1" | "md5"}; {offset, length}
+           hashes a part only (negative offset = from the end). Text files only otherwise:
+           there is no reading of raw bytes
 env        env.X (null if unset)  env.X = "v"  env.X = null  "X" in env  keys(env)
 script     args  script_dir()  script_path()  exit(n)
            parse_args({flag: false, n: 4, name: "x", list: [], opt: null}) -> the same record filled in
              from --flag --n 8 --name=y --list a --list b; positionals under `_`; --help is generated;
              an unknown option is a usage error (exit code 2)
 input      input("prompt: ") -> str | null at EOF    confirm("sure?") -> bool    read_stdin()
+           (the prompt goes to stderr; for a prompt on stdout: printn("prompt: ") then input())
 output     print(a, b)  printn  eprint (stderr)  dbg(x) (stderr, returns x)  style(s, "red bold")
 time       now() epoch secs  clock() for elapsed  sleep(s)  date(fmt?, t?)  parse_date("2026-03-01")
 http       fetch(url, {method, headers, query, json | form | body, timeout, check})
@@ -345,7 +359,7 @@ types     type str repr int float len is_empty clone range
 strings   upper lower capitalize trim trim_start trim_end split lines chars join replace
           starts_with ends_with strip_prefix strip_suffix repeat pad_left pad_right truncate
           indent dedent ord chr format version_cmp human_size human_duration
-regex     re_test re_find re_groups re_find_all re_replace re_split re_escape
+regex     re_test re_find re_groups re_find_all re_matches re_replace re_split re_escape
 lists     push pop insert remove concat first last take skip slice reverse sort sort_by unique
           flatten zip enumerate chunk map filter reduce each find find_index any all flat_map
           group_by count_by partition contains index_of count
@@ -358,8 +372,8 @@ paths     basename dirname ext stem with_ext join_path abspath relpath native_pa
 process   run spawn wait kill is_running pid which
 system    os arch cpu_count term_size exe_path script_path script_dir parse_args
 time      sleep now clock date date_utc parse_date
-data      to_json from_json read_json write_json from_csv to_csv base64_encode base64_decode
-          sha256 hash_file url_encode url_decode uuid
+data      to_json from_json read_json write_json from_toml read_toml from_csv to_csv
+          base64_encode base64_decode sha256 hash hash_file url_encode url_decode uuid
 net       fetch download
 control   assert assert_eq exit help import timeout retry
 ```
@@ -392,6 +406,24 @@ control   assert assert_eq exit help import timeout retry
 - **A string is one argument:** options kept in `"-a -b"` arrive as one word. Use a list.
 - **Windows paths:** results use `/` (`C:/Users/me`); write literals as 'C:\raw' or "C:/fwd".
 - **`input()` returns null and `confirm()` false when nobody can answer** (no terminal, EOF).
+- **Regex has no look-around** (`(?=`, `(?!`). For "from this match up to the next one", take
+  positions: `re_matches(text, p)` gives `{text, start, end, groups}` for each match.
+- **`append()` in a loop of thousands is slow** (it opens the file each time): collect the
+  lines and `write_lines()` once. `ls()` sorts as text, upper case first.
+- **A variable may have the name of a function:** after `let len = 3`, `len(xs)` still calls
+  the function. Only a variable that holds a function replaces it.
+- **`mv` and `cp` replace a file that is in the way,** without a question. Lines printed end
+  with LF on every system; Python and cmd write CRLF on Windows (`diff --strip-trailing-cr`).
+- **Python habits that differ.** `input("x: ")` writes its prompt to stderr. `write()` keeps
+  `\n` as it is on Windows too (Python's text mode writes CRLF: `.replace("\n", "\r\n")`).
+  `to_json` keeps characters outside ASCII (`{ascii: true}` for Python's `\u` escapes). Ints
+  are 64-bit: beyond that is an `integer overflow` error. `int("0xff")` is 255. Record keys
+  are strings (a `None` key has no counterpart). There is no `%=`, `//=` or `**=`.
+- **A dry run is a preview, not a sandbox.** A skipped step counts as done and returns what
+  success would (`rm` true, a path, captured output `""`, `$?` `{ok: true, code: 0}`). Later
+  steps see what Balm's own functions would have done (a file written, moved or deleted), but
+  not what a skipped program would have: its output is `""` and the files it makes are missing.
+  An `--allow`ed command really runs, whatever it does, and sees the disk as it is.
 
 ## Bash to Balm
 

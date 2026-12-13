@@ -1,0 +1,6 @@
+# A look-ahead from another regex dialect: the hint names what to use instead.
+# expect: regex error: invalid regular expression
+# expect: look-around, including look-ahead and look-behind, is not supported
+# expect: hint: there is no (?=...) or (?!...)
+# expect: re_matches(text, pattern)
+let blocks = re_find_all("1\na\n2\nb\n", '(\d+)\n((?:(?!\d+\n).)*)')
