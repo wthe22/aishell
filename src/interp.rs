@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::builtins::{self, Args};
-use crate::error::{closest, err, err_hint, locate, BalmError, Ctl, Res, Span};
+use crate::error::{self, closest, err, err_hint, locate, BalmError, Ctl, Res, Span};
 use crate::exec::{self, ErrDest, OutDest, Pipeline, Stage, StdinSrc};
 use crate::lexer::RedirKind;
 use crate::value::{Func, Value};
@@ -405,12 +405,21 @@ impl Interp {
     ) -> Res<bool> {
         self.check_deadline().map_err(|c| at(c, span))?;
         let inner = loop_scope(inner, scope, vars);
+        // `for a, b in list`: the name that holds the index
+        let index = match (&first, &second, vars.first()) {
+            (Value::Int(_), Some(_), Some(Pattern::Name(name))) => Some(name.as_str()),
+            _ => None,
+        };
         for (p, v) in vars.iter().zip(std::iter::once(first).chain(second)) {
             self.bind(p, v, &inner).map_err(|c| at(c, span))?;
         }
         match self.exec_stmts(body, &inner) {
             Ok(_) | Err(Ctl::Continue) => Ok(true),
             Err(Ctl::Break) => Ok(false),
+            Err(Ctl::Err(e)) => Err(Ctl::Err(match index {
+                Some(name) => index_hint(e, name, span),
+                None => e,
+            })),
             Err(e) => Err(e),
         }
     }
@@ -1384,6 +1393,26 @@ fn at(c: Ctl, span: Span) -> Ctl {
         }
         other => other,
     }
+}
+
+/// A type error about an int, in an expression of the loop `for a, b in list` that uses `a`: the
+/// names were most likely written as (item, index), so the hint says which one the index is.
+fn index_hint(mut e: Box<BalmError>, name: &str, loop_span: Span) -> Box<BalmError> {
+    let Some(span) = e.span else { return e };
+    let inside = span.src == loop_span.src && span.start >= loop_span.start && span.end <= loop_span.end;
+    if e.kind != "type" || !inside || e.hint.as_deref().is_some_and(|h| h.contains("(index, item)")) {
+        return e;
+    }
+    let has_word = |text: &str, word: &str| text.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == word);
+    if !has_word(&e.msg, "int") || !error::text(span).is_some_and(|t| has_word(&t, name)) {
+        return e;
+    }
+    let note = format!("`{name}` is the index here: `for a, b in list` gives (index, item)");
+    e.hint = Some(match e.hint.take() {
+        Some(h) => format!("{note}\n{h}"),
+        None => note,
+    });
+    e
 }
 
 fn err_kind_type<T>(msg: String) -> Res<T> {

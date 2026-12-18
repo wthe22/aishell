@@ -51,6 +51,10 @@ module.exports = grammar({
     // only the `=>` after the closing parenthesis tells.
     [$._primary, $.parameter],
     [$._primary, $.field_pattern],
+    // `{name` is a block, a record with a shorthand field, or a record pattern
+    [$._primary, $.field_pattern, $._shorthand],
+    [$._primary, $._shorthand],
+    [$.field_pattern, $._shorthand],
     [$._primary, $.pattern],
     [$.list, $.list_pattern],
     [$._primary, $.rest_pattern],
@@ -179,8 +183,13 @@ module.exports = grammar({
 
     spread: $ => seq('...', $.expression),
 
-    // prec(1): `{}` alone is an empty record, not an empty block
-    record: $ => prec(1, seq('{', optional($._breaks), commaSep(choice($.pair, $.spread)), '}')),
+    // prec(1): `{}` alone is an empty record, not an empty block, and `{name}` is a record with
+    // the field `name` (a name alone is short for `name: name`), not a block. Directly after `=>`
+    // the interpreter reads both as blocks; here they are records everywhere, which colors alike.
+    record: $ => prec(1, seq('{', optional($._breaks), commaSep(choice($.pair, $.spread, $._shorthand)), '}')),
+
+    // a rule of its own, so that `({n}) => n` can still turn out to be a parameter pattern
+    _shorthand: $ => prec.dynamic(1, $.identifier),
 
     pair: $ =>
       seq(

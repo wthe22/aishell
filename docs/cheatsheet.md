@@ -26,6 +26,8 @@ balm --dry-run a.balm [args] change nothing, start no program: each such step is
                              really run. BALM_DRY_RUN=1 makes every run a dry run.
 balm help [name|word]        balm cheatsheet [section]        balm tutorial [chapter]
 balm feedback "text"         leave a note for whoever improves Balm (kept in ~/.balm, never sent)
+balm issues                  problems of this balm that other sessions ran into, each with what
+                             to do instead. Tell the next one: balm issues add 'bug: ...' '...'
 exit code: 0 ok | uncaught command failure -> that command's code | other error -> 1
            syntax error, unreadable script, parse_args usage error -> 2 | exit(n) -> n
 ```
@@ -113,6 +115,7 @@ len("héllo")  # => 5  # characters, not bytes
 re_test("abc123", '\d+')  # => true
 re_find("v1.20.3", '(\d+)\.(\d+)')  # => ["1.20", "1", "20"]  # [whole, groups...] or null
 re_find("abc", '\d')?.[0]  # => null
+re_find("ab", '(a)(x)?b')  # => ["ab", "a", null]  # a group that took no part is null, not ""
 re_find_all("a1b22", '\d+')  # => ["1", "22"]
 re_find_all("a=1,b=2", '(\w)=(\d)')  # => [["a=1", "a", "1"], ["b=2", "b", "2"]]
 re_replace("2026-03-01", '(\d+)-(\d+)-(\d+)', '$3/$2/$1')  # => "01/03/2026"
@@ -171,6 +174,7 @@ from_items([["a", 1], ["b", 2]])  # => {a: 1, b: 2}
 items({a: 1})  # => [["a", 1]]
 let key = "dyn"
 {[key]: 1, plain: 2}  # => {dyn: 1, plain: 2}
+{key, n: 1}  # => {key: "dyn", n: 1}  # a name alone is the field of that name: key: key
 ```
 
 ## Syntax
@@ -218,8 +222,9 @@ let chained = [1, 2, 3]
 
 - Raise: `throw "message"` or `throw {msg: "m", kind: "mine", any: 1}`; both are expressions, so
   `x ?? throw "missing"` and `0 => return "zero"` work. `assert(cond, msg)`, `assert_eq(a, b)`.
-- `{` starts a record when followed by `}`, `key:`, `...` or `[expr]:`; otherwise a block.
-  Directly after `=>`, `{}` is an empty block: `x => {}` returns null, `x => ({})` a record.
+- `{` starts a record when followed by `}`, `key:`, `name,`, `name}`, `...` or `[expr]:`;
+  otherwise a block. Directly after `=>`, `{}` and `{name}` are blocks: `x => {}` returns null
+  and `x => {x}` returns x; the records there are `x => ({})` and `x => ({x})`.
 - Continuation: inside `( )` and `[ ]`, after a trailing operator, or when the next line starts
   with `.name ?. && || ?? == != + * % < >`. A line starting with `-`, `!`, `(` or `[` is a NEW
   statement.
@@ -380,6 +385,8 @@ control   assert assert_eq exit help import timeout retry
 
 ## Gotchas
 
+Traps found since this balm was built: `balm issues` (`balm cheatsheet` ends with them, on stderr).
+
 - **`{` in a "double-quoted" string starts an interpolation.** JSON, code and regex
   quantifiers (`\d{3}`) belong in 'single quotes'; otherwise write `\{`.
 - **`print()` wraps long lists and records over several lines.** For one-line, machine-readable
@@ -394,7 +401,8 @@ control   assert assert_eq exit help import timeout retry
 - **Descending sort:** `.sort(x => -x.n)` or `.sort().reverse()`. `sort_by` takes a comparator.
 - **Do not `cd(tmp)` into a directory you will `rm`:** use `cd(tmp, () => { ... })`.
 - **A leading `-` starts a new statement.** Put a binary minus at the end of the line above.
-- **`x => {}` returns null** (empty block). An empty record there is `x => ({})`.
+- **`x => {}` returns null and `x => {x}` returns x** (blocks, also in a `match` arm). The
+  records there are `x => ({})` and `x => ({x})`; `x => {x, n: 1}` needs no parentheses.
 - **Functions are not hoisted;** define helpers above the code that runs them.
 - **`??` reacts to null only,** not to `""`, `0`, `false` or `[]`.
 - **No shell behind commands:** no `&&`, `||`, `$VAR`, aliases, shell built-ins. On Windows

@@ -341,10 +341,13 @@ null n/a null
 - Reading a field that does not exist is an error (kind `key`) that lists what is available;
   `?.name`, `?.[key]` and `get()` return null or a default instead. `?.` also tolerates the record
   itself being null, so `response?.data?.items` is safe at every step.
-- There is no `{name, age}` shorthand; write `{name: name, age: age}`.
-- A `{` starts a record when it is followed by `}`, by a key and `:`, by `...`, or by `[`
-  *expression* `]:`. Otherwise it starts a block. So `{}` is an empty record, and
-  `x => {}` returns one... except directly after `=>`, where `{}` is an empty block.
+- A name alone is the field of that name with the variable's value: `{name, age}` is
+  `{name: name, age: age}`, and both forms mix: `{name, age: 36}`.
+- A `{` starts a record when it is followed by `}`, by a key and `:`, by a name and `,` or `}`,
+  by `...`, or by `[` *expression* `]:`. Otherwise it starts a block. So `{}` is an empty record
+  and `{name}` a record with one field... except directly after `=>` (a lambda or a `match`
+  arm), where both are blocks: `x => {}` returns null and `x => {x}` returns x. The records
+  there are `x => ({})` and `x => ({x})`.
 
 ### Methods
 
@@ -804,7 +807,7 @@ args       = { ["..."] expr "," }
 
 primary    = NUMBER | STRING | "true" | "false" | "null" | NAME
            | "(" expr ")" | "[" { ["..."] expr "," } "]"
-           | "{" { (NAME | STRING | "[" expr "]") ":" expr | "..." expr "," } "}"
+           | "{" { (NAME | STRING | "[" expr "]") ":" expr | NAME | "..." expr "," } "}"
            | block
            | NAME "=>" body | "(" [params] ")" "=>" body | "fn" "(" [params] ")" block
            | "if" expr block { "else" "if" expr block } ["else" block]

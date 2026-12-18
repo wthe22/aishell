@@ -1,5 +1,6 @@
-# Summarize what Balm wrote down about its own use: the notes left with `balm feedback`, and,
-# where BALM_LOG was on, the log of runs and their errors (see src/journal.rs).
+# Summarize what Balm wrote down about its own use: the notes left with `balm feedback`, the
+# open `balm issues`, and, where BALM_LOG was on, the log of runs and their errors (see
+# src/journal.rs and src/issues.rs).
 #
 #   balm scripts/usage-report.balm            what is new since the last --mark
 #   balm scripts/usage-report.balm --all      everything
@@ -51,6 +52,12 @@ for n in notes {
     print("  {n.text.replace("\n", "\n  ")}\n")
 }
 
+# Issues that sessions warn each other about: every one that is open for the balm that runs
+# this report (run it with the newest build), however old, because they are the queue to work
+# through. `balm issues` decides what is open, so the rule lives in one place (src/issues.rs).
+heading("Known issues")
+print($(balm issues))
+
 heading("Runs ({len(runs)}, of which {len(failed)} ended with an error)")
 if !runs.is_empty() {
     let count = (rs, modes) => len(rs.filter(r => r.mode in modes))
@@ -68,7 +75,8 @@ if !runs.is_empty() {
 }
 
 # The same mistake made with different names is one finding: `x` and 12 become _ and N.
-let shape = msg => re_replace(re_replace(msg.lines().first() ?? "", '`[^`]*`', '`_`'), '\d+', 'N')
+# (Only names: found `,` and found `)` are different mistakes.)
+let shape = msg => re_replace(re_replace(msg.lines().first() ?? "", '`\w+`', '`_`'), '\d+', 'N')
 let errors = runs.map(r => r.errors.map(e => ({...e, project: project(r)}))).flatten()
 
 heading("Errors ({len(errors)})")

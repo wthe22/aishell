@@ -178,7 +178,11 @@ HELP  (inside the interactive shell, type the same words without `balm`)
 FEEDBACK
   balm feedback <text>       leave a note about Balm for whoever improves it; it is kept on this
                              machine (in ~/.balm, or $BALM_HOME), like the log of runs and their
-                             errors that Balm keeps there only if you set BALM_LOG=1",
+                             errors that Balm keeps there only if you set BALM_LOG=1
+  balm issues                known problems of this balm that other sessions ran into, each with
+                             what to do instead, until a balm with the fix is installed
+  balm issues add '<bug|gotcha|docs>: <problem>' '<what to do instead>'
+                             tell the next session about one (`balm issues --help`: the rest)",
         ver = env!("CARGO_PKG_VERSION"),
         chapters = chapters().len()
     )

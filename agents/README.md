@@ -22,7 +22,13 @@ evaluate later.
 4. Leave nothing behind in the project.
 5. Leave notes with `balm feedback "..."`, each starting with `bug:`, `friction:`, `missing:`,
    `docs:`, `good:` or `skipped:`, and containing nothing private.
-6. When asked to re-create a script in Balm: follow `recreate.md` (below).
+6. Warn each other: read the known issues before writing Balm (`balm cheatsheet` ends with
+   them, `balm issues` prints them alone), and when a problem would trip the next session up
+   too, add it there with what to do instead (`balm issues add 'bug: ...'
+   '...'`), or say `balm issues seen <n>` if it is listed already. An issue stays listed until
+   a balm built after its fix is installed, so a fix that has landed in the source but not on
+   the machine yet still comes with its workaround.
+7. When asked to re-create a script in Balm: follow `recreate.md` (below).
 
 ### How far agents may go
 
@@ -88,15 +94,21 @@ The paths are the ones Claude Code reads for every project: `~` is your home dir
    your own runs in the log.
 
 Start a new session in another project and ask it what Balm is: it should know, and
-`balm feedback` there should print where the notes are kept.
+`balm feedback` there should print where the notes are kept, `balm issues` what is known.
 
 Nothing in these steps gives an agent permission to do anything: whether a session may run
 `balm` at all is decided by your permission settings, as for any other command.
 
 ## Evaluating
 
-Everything lands in `~/.balm` (or `$BALM_HOME`): `feedback.jsonl` holds the notes, `runs.jsonl`
-the log, `recreated/` the scripts that were re-created. From a checkout of this repository:
+Everything lands in `~/.balm` (or `$BALM_HOME`): `feedback.jsonl` holds the notes,
+`issues.jsonl` the known issues, `runs.jsonl` the log, `recreated/` the scripts that were
+re-created. The report starts with the open issues: they are what other sessions are working
+around right now. After a fix, close one with the binary that has it, from the checkout:
+`target/release/balm.exe issues resolve <n> '<what changed>'` (or `drop <n> '<why>'` when it was
+not Balm's problem); sessions stop seeing it once that build, or a later one, is installed. A
+session that runs into it again with such a build says `balm issues seen <n>`, and it is open
+again. From a checkout of this repository:
 
 ```sh
 balm scripts/usage-report.balm           # what is new since the last --mark
@@ -115,8 +127,9 @@ must be looked at in motion, run it there with `BALM_DRY_RUN=1` and read the lis
 
 ## What is recorded, and where it goes
 
-Nothing leaves the machine: Balm has no code that sends these files anywhere. A note holds its
-text, the time, the Balm version and the directory it was left from. A log line holds the same,
+Nothing leaves the machine: Balm has no code that sends these files anywhere. A note or an issue
+holds its text, the time, the Balm version and the directory it was left from; unlike notes,
+issues are read by the sessions of all your projects. A log line holds the same,
 plus what was run, its exit code, its errors and the text of the program (up to 6000 bytes).
 A re-created script is kept whole. That is code and paths from your projects, so treat `~/.balm`
 as private, and do not paste a report into an issue without reading it first.

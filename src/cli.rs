@@ -115,7 +115,7 @@ fn real_main() -> i32 {
 fn runs_a_program(argv: &[String]) -> bool {
     match argv.first().map(|s| s.as_str()) {
         None | Some("-c") | Some("-") | Some("-i") | Some("--interactive") => true,
-        Some("help") | Some("cheatsheet") | Some("tutorial") | Some("feedback") => false,
+        Some("help") | Some("cheatsheet") | Some("tutorial") | Some("feedback") | Some("issues") => false,
         Some(first) => !first.starts_with('-'),
     }
 }
@@ -148,6 +148,13 @@ fn dispatch(argv: &[String]) -> i32 {
             match found {
                 Ok(doc) => {
                     doc.print();
+                    // Whoever reads the cheat sheet is about to write Balm: tell them (on stderr,
+                    // so that the text itself stays the same) what is not fixed in this balm.
+                    if word == "cheatsheet" {
+                        if let Some(note) = crate::issues::note() {
+                            eprintln!("\n{}", note);
+                        }
+                    }
                     0
                 }
                 Err(not_found) => {
@@ -159,6 +166,8 @@ fn dispatch(argv: &[String]) -> i32 {
         }
         // A note for whoever improves Balm (src/journal.rs).
         Some("feedback") => journal::feedback(&argv[1..]),
+        // Known problems that agent sessions tell each other about (src/issues.rs).
+        Some("issues") => crate::issues::main(&argv[1..]),
         Some("-c") => match argv.get(1) {
             Some(code) => run_source("<command>", code, argv[2..].to_vec(), None),
             None => {

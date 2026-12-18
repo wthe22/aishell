@@ -551,9 +551,9 @@ itself would do, with one line per program whatever that program then does. That
 what a real run changes is tested function by function (run both ways, results compared); a
 difference is a bug worth reporting. Balm's own notes and log (below) are written as usual.
 
-## Feedback and the run log
+## Feedback, known issues and the run log
 
-Balm can write down how it is used, for whoever improves it. Both records are files on your own
+Balm can write down how it is used, for whoever improves it. These records are files on your own
 machine, in `~/.balm` (or the directory named by `BALM_HOME`); nothing is ever sent anywhere.
 
 - `balm feedback "text"` keeps a note in `feedback.jsonl`, with the time, the Balm version and
@@ -563,6 +563,28 @@ machine, in `~/.balm` (or the directory named by `BALM_HOME`); nothing is ever s
   (a script, `-c` code, a help topic), how long it took, its exit code, the errors it showed and
   the text of the program. `BALM_LOG=path/to/file` logs to that file instead. It is off unless
   you set it, and it never changes a run: a line that cannot be written is dropped.
+- `balm issues` lists the known problems of the balm you run, in `issues.jsonl`: things other
+  sessions ran into, each with what to do instead. It is how one agent warns the next between
+  finding a problem and getting a balm with the fix. `balm cheatsheet` prints them after its
+  text, on stderr, when there are any: whoever reads it is about to write Balm.
+
+  ```text
+  balm issues add 'bug: split(",") of "" gives [""]' 'add .filter(s => s != "")'
+  balm issues seen 3 'also with rsplit'    # you ran into #3 too
+  balm issues resolve 3 'split of "" is now []'
+  balm issues drop 3 'same as #1'          # not a problem of Balm
+  balm issues --all                        # also the fixed and dropped ones
+  ```
+
+  The kind (`bug:`, `gotcha:` or `docs:`) comes first, and the same problem reported twice is
+  one issue. `resolve` belongs to whoever fixes Balm and is run with a balm that has the fix: it
+  records when that binary was built, so it and every later build stop listing the issue, while
+  an older one (an installed copy that has not been reinstalled yet) keeps showing it with its
+  workaround. `seen` from a balm that should have the fix means it was no fix: the issue is open
+  again for everyone (which is also how a mistaken `resolve` is undone). Error messages never
+  mention issues: most errors are the script's own, and stderr of a script stays what the script
+  caused. The file only grows, one event per line, so sessions writing at the same time do not
+  lose each other's lines.
 
 Both files hold one JSON record per line, so Balm reads them itself:
 

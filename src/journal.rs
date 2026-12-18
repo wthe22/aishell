@@ -56,7 +56,7 @@ fn log_path() -> Option<PathBuf> {
     }
 }
 
-fn record(fields: Vec<(&str, Value)>) -> Value {
+pub(crate) fn record(fields: Vec<(&str, Value)>) -> Value {
     let mut map = IndexMap::new();
     for (key, value) in fields {
         map.insert(key.to_string(), value);
@@ -65,7 +65,7 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
 }
 
 /// The fields every line starts with: when, which Balm, where.
-fn header() -> Vec<(&'static str, Value)> {
+pub(crate) fn header() -> Vec<(&'static str, Value)> {
     let now = chrono::Local::now();
     let cwd = std::env::current_dir().map(|d| builtins::fs::slash(&d.to_string_lossy())).unwrap_or_default();
     vec![
@@ -78,7 +78,7 @@ fn header() -> Vec<(&'static str, Value)> {
 }
 
 /// Add one JSON line to a file, creating the file and its directory if needed.
-fn append(path: &Path, line: &Value) -> std::io::Result<()> {
+pub(crate) fn append(path: &Path, line: &Value) -> std::io::Result<()> {
     let mut text = json::to_string(line, None).map_err(std::io::Error::other)?;
     text.push('\n');
     if let Some(dir) = path.parent() {
@@ -112,6 +112,8 @@ pub fn begin(argv: &[String]) {
     let (mode, target, args) = match first {
         // leaving a note is not a run worth a line of its own
         Some("feedback") => return,
+        // whether sessions read the known issues is worth knowing; what they wrote is in issues.jsonl
+        Some("issues") => ("issues", argv.get(1).cloned().unwrap_or_default(), 0),
         None if std::io::stdin().is_terminal() => ("shell", String::new(), 0),
         None => ("stdin", String::new(), 0),
         Some("-i") | Some("--interactive") => ("shell", String::new(), 0),

@@ -130,6 +130,40 @@ let counter = {count: 3, keys: "k"}
 assert_eq(counter.count, 3)
 assert_eq(counter.keys, "k")
 assert_eq(keys(counter), ["count", "keys"])
+# a name alone is the field of that name
+let host = "db1"
+let port = 5432
+assert_eq({host, port}, {host: "db1", port: 5432})
+assert_eq({host, port: 80, ...{tls: true}}, {host: "db1", port: 80, tls: true})
+assert_eq({up: true, host}, {up: true, host: "db1"})
+assert_eq({host}, {host: "db1"})
+assert_eq({
+    host,
+    port
+}, {host: "db1", port: 5432})
+assert_eq([1, 2].map(n => {n, host}), [{n: 1, host: "db1"}, {n: 2, host: "db1"}])
+fn wrap(items) { {items} }
+assert_eq(wrap([1]), {items: [1]})
+assert_eq(try { {host, nope} } catch e { e.msg }, "undefined variable `nope`")
+# directly after `=>`, `{name}` is a block
+assert_eq([1, 2].map(n => {n}), [1, 2])
+assert_eq([1, 2].map(n => ({n})), [{n: 1}, {n: 2}])
+assert_eq(match 1 { _ => {host} }, "db1")
+assert_eq([match 1 { _ => {} }, [1].map(n => {})[0]], [null, null])
+assert_eq(match 1 { _ => ({}) }, {})
+# a block is still a value
+assert_eq({ let w = 3; w * 2 }, 6)
+
+# for a, b in list: a type error on the index says which name the index is
+let swapped = try { for line, i in ["x"] { line.starts_with("x") } } catch e { e.hint }
+assert(swapped.starts_with("`line` is the index here: `for a, b in list` gives (index, item)\n"), swapped)
+let unrelated = try { for i, line in ["x"] { line + 1 } } catch e { e.hint }
+assert(!unrelated.contains("index"), unrelated)
+fn shout(line) { line.upper() }
+let elsewhere = try { for line, i in ["x"] { shout(line) } } catch e { e.hint }
+assert(!elsewhere.contains("index"), elsewhere)
+let keyed = try { for k, v in {a: 1} { v.upper() } } catch e { e.hint }
+assert(!keyed.contains("index"), keyed)
 
 # --- math
 assert_eq(sum([]), 0)

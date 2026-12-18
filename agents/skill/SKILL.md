@@ -17,10 +17,16 @@ way is worth more than a task forced through it.
 balm cheatsheet            # the whole language, about 400 lines: read it once per session
 balm cheatsheet gotchas    # only the traps
 balm help split            # one function; `balm help json` searches
+balm issues                # problems other sessions found that this balm still has
 ```
 
 You have not seen Balm in training, and it is not bash, Python or JavaScript. Do not guess its
 syntax: read the cheat sheet before you write the first line.
+
+The cheat sheet ends, on stderr, with the known issues of this balm when there are any (`balm
+issues` prints them alone). Each one is a problem that another session ran into and that this
+balm has not been fixed for yet, with what to do instead. When Balm surprises you, look there
+before you debug your own script.
 
 If the command `balm` is not found, say so to the user in one line and work as you normally would.
 
@@ -87,6 +93,29 @@ into a note: the notes are read by the people who develop Balm, which is a publi
 Where its owner has turned that on, Balm already records each run on this machine (the program,
 its exit code, its error), so there is no need to copy error messages in full. A note adds what
 a log cannot know: what you meant to do, and what you expected to happen.
+
+### Warn the next session: `balm issues`
+
+A note is read later, by whoever improves Balm. When you run into a problem that the next
+session will run into too (a wrong result, an error that misleads, a trap the cheat sheet does
+not mention), also put it where every session looks, together with what to do instead:
+
+```sh
+balm issues                     # already there? then say you ran into it too:
+balm issues seen 3 'also happens with rsplit'
+balm issues add 'bug: split(",") of an empty string gives [""], not []' 'add .filter(s => s != "")'
+```
+
+The problem begins with its kind: `bug:` (Balm does something wrong), `gotcha:` (it works as
+designed but trips you up) or `docs:` (the cheat sheet or `balm help` is wrong or silent). The
+second argument is the workaround; write `'no workaround known'` if you have none. Add only
+what you have pinned down: first make it happen in a few lines in an empty directory under
+your scratch directory, so that it is not a mistake in your own script. The rules for notes
+apply here too: write about Balm, never about the project, because sessions in other projects
+read it. `resolve` and `drop` belong to whoever fixes Balm; if an issue is wrong or its
+workaround fails, say so with `balm issues seen <n> '<what you saw>'`. If `add` answers
+"already known as issue #n" for an issue you did not see listed, it was taken to be fixed in
+your balm: `balm issues seen <n> '<what you saw>'` opens it again.
 
 If you used Balm during a task, say so in one line of your final answer, for example: "Used Balm
 for the file survey and left two feedback notes."

@@ -313,7 +313,7 @@ pub fn register(v: &mut Vec<Builtin>) {
             Ok(Value::Bool(re.is_match(&a.str(0)?)))
         });
     reg!(v, "regex", "re_find", "re_find(text, pattern) -> list | null",
-        "First match as a list [whole, group1, group2, ...], or null if nothing matches.\n  let [_, major, minor] = re_find(\"v12.4\", 'v(\\d+)\\.(\\d+)')\n  re_find(text, '\\d+')?.[0]   # first number, or null",
+        "First match as a list [whole, group1, group2, ...], or null if nothing matches. A group that took no part in the match is null.\n  let [_, major, minor] = re_find(\"v12.4\", 'v(\\d+)\\.(\\d+)')\n  re_find(text, '\\d+')?.[0]   # first number, or null",
         |it, a| {
             a.arity(2, 2)?;
             let re = regex(it, &a.str(1)?)?;

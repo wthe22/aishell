@@ -1084,6 +1084,10 @@
                       {
                         "type": "SYMBOL",
                         "name": "spread"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "_shorthand"
                       }
                     ]
                   },
@@ -1106,6 +1110,10 @@
                             {
                               "type": "SYMBOL",
                               "name": "spread"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "_shorthand"
                             }
                           ]
                         }
@@ -1136,6 +1144,14 @@
             "value": "}"
           }
         ]
+      }
+    },
+    "_shorthand": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "SYMBOL",
+        "name": "identifier"
       }
     },
     "pair": {
@@ -3383,6 +3399,19 @@
     [
       "_primary",
       "field_pattern"
+    ],
+    [
+      "_primary",
+      "field_pattern",
+      "_shorthand"
+    ],
+    [
+      "_primary",
+      "_shorthand"
+    ],
+    [
+      "field_pattern",
+      "_shorthand"
     ],
     [
       "_primary",

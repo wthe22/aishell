@@ -131,6 +131,104 @@ fn notes_and_the_run_log() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `balm issues`: sessions tell each other about problems of Balm until a balm with the fix is
+/// installed. The file is in $BALM_HOME, a temporary directory here.
+#[test]
+fn known_issues() {
+    let home = std::env::temp_dir().join(format!("balm-issues-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let run = |args: &[&str]| {
+        let out = balm_command().args(args).env("BALM_HOME", &home).env("NO_COLOR", "1").output().expect("failed to start balm");
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let issues = || run(&["issues"]).1;
+
+    // none yet: says so, creates nothing, and the cheat sheet has nothing to add
+    let (code, out, _) = run(&["issues"]);
+    assert!(code == Some(0) && out.starts_with("No known issues in this balm (") && out.contains("balm issues add"), "{}", out);
+    assert!(!home.exists());
+    assert_eq!(run(&["cheatsheet", "gotchas"]).2, "");
+
+    // a report needs its kind and what to do instead; the kind is kept in lower case
+    let (code, _, err) = run(&["issues", "add", "split is odd", "filter"]);
+    assert!(code == Some(2) && err.contains("must begin with its kind, `bug:`, `gotcha:` or `docs:`"), "{}", err);
+    assert_eq!(run(&["issues", "add", "bug: split is odd", " "]).0, Some(2));
+    assert_eq!(run(&["issues", "add", "bug: only one argument"]).0, Some(2));
+    let (code, out, _) = run(&["issues", "add", "BUG: split(\",\") of \"\" gives [\"\"]", "add .filter(s => s != \"\")"]);
+    assert!(code == Some(0) && out.starts_with("added issue #1"), "{}", out);
+    assert!(run(&["issues", "add", "gotcha: a { in a \"double\" string", "single quotes"]).1.starts_with("added issue #2"));
+    // the same problem twice is one issue
+    let (code, out, _) = run(&["issues", "add", "bug: SPLIT(\",\") of \"\" gives [\"\"]", "x"]);
+    assert!(code == Some(0) && out.contains("already known as issue #1"), "{}", out);
+
+    let listed = issues();
+    assert!(listed.contains("#1 bug: split(\",\") of \"\" gives [\"\"]\n   instead: add .filter(s => s != \"\")\n   reported "), "{}", listed);
+    assert!(listed.contains("#2 gotcha: a { in a \"double\" string"), "{}", listed);
+    // whoever reads the cheat sheet is told, on stderr, so that its text stays the same
+    let (_, out, err) = run(&["cheatsheet", "gotchas"]);
+    assert!(!out.contains("known issues"), "{}", out);
+    assert!(
+        err.contains("note: 2 known issues of this balm, found by other sessions and not fixed in it yet:\n  #1 bug: split(\",\") of \"\" gives [\"\"]\n     instead: add .filter(s => s != \"\")\n  #2 gotcha:"),
+        "{}",
+        err
+    );
+
+    // run into again, with or without a remark; the latest remark is shown
+    assert!(run(&["issues", "seen", "1", "also rsplit"]).1.contains("issue #1 was run into again (1 time)"));
+    assert!(run(&["issues", "seen", "#1"]).1.contains("(2 times)"));
+    assert!(issues().contains("run into again 2 times, latest remark: also rsplit"));
+    let (code, _, err) = run(&["issues", "seen", "9"]);
+    assert!(code == Some(2) && err.contains("there is no issue #9"), "{}", err);
+    assert_eq!(run(&["issues", "seen", "one"]).0, Some(2));
+
+    // resolved with this binary: it and every later build have the fix, so it is not listed
+    assert_eq!(run(&["issues", "resolve", "1", ""]).0, Some(2));
+    let (code, out, _) = run(&["issues", "resolve", "1", "split of \"\" is now []"]);
+    assert!(code == Some(0) && out.starts_with("issue #1 resolved: taken to be fixed in this balm ("), "{}", out);
+    let listed = issues();
+    assert!(!listed.contains("#1 ") && listed.contains("#2 "), "{}", listed);
+    assert!(run(&["issues", "--all"]).1.contains("fixed in this balm ("));
+    // run into with a balm that has that fix: it was no fix, and the issue is open again,
+    // whether the session says `seen` or, not seeing it listed, adds it once more
+    assert!(run(&["issues", "add", "bug: split(\",\") of \"\" gives [\"\"]", "x"]).1.contains("already known as issue #1"));
+    let (code, out, _) = run(&["issues", "seen", "1", "still [\"\"]"]);
+    assert!(code == Some(0) && out.contains("(3 times)") && out.contains("it is open again"), "{}", out);
+    assert!(issues().contains("resolved on 20") && issues().contains("but run into again with a balm that has that change: not fixed"));
+    assert!(run(&["issues", "resolve", "1", "now really"]).1.starts_with("issue #1 resolved"));
+    assert!(!issues().contains("#1 "));
+
+    // resolved by a balm built after this one: still listed here, workaround and all
+    use std::io::Write;
+    let file = home.join("issues.jsonl");
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap()
+        .write_all(b"{\"date\":\"2030-01-01 10:00:00\",\"op\":\"resolve\",\"id\":2,\"change\":\"documented\",\"built\":4102444800000}\n")
+        .unwrap();
+    let listed = issues();
+    assert!(listed.contains("fixed in Balm's source on 2030-01-01 (documented), after this balm was built: here the workaround still applies"), "{}", listed);
+
+    // dropped: listed nowhere
+    assert_eq!(run(&["issues", "drop", "2", ""]).0, Some(2));
+    assert!(run(&["issues", "drop", "2", "same as #1"]).1.starts_with("issue #2 dropped"));
+    let (code, _, err) = run(&["issues", "seen", "2"]);
+    assert!(code == Some(2) && err.contains("issue #2 was dropped on 20") && err.contains("add it again"), "{}", err);
+    let (_, out, _) = run(&["issues"]);
+    assert!(out.starts_with("No known issues") && out.contains("(2 fixed in it or dropped: `balm issues --all`)"), "{}", out);
+    assert!(run(&["issues", "--all"]).1.contains("dropped 20"));
+    assert_eq!(run(&["cheatsheet", "gotchas"]).2, "");
+
+    // a command line it does not understand shows what it does understand
+    let (code, _, err) = run(&["issues", "list"]);
+    assert!(code == Some(2) && err.contains("unknown: balm issues list") && err.contains("balm issues seen <n>"), "{}", err);
+    // every line of the file is one event, in JSON, that Balm reads itself
+    let ops = run(&["-c", "print(read_lines(args[0]).map(from_json).map(e => e.op).join(\" \"))", file.to_str().unwrap()]).1;
+    assert_eq!(ops, "add add seen seen resolve seen resolve resolve drop\n");
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The examples of the browser playground (web/examples) are ordinary Balm programs: each must
 /// run, next to the sample files the page provides (web/samples), with the normal interpreter.
 /// A scratch directory for the dry-run tests: `work` (where programs run) holds a few files,

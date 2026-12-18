@@ -398,3 +398,36 @@ let copy = {...r, name: "y"}.name
           (string
             (string_content))))
       (identifier))))
+
+========================================
+record shorthand
+========================================
+
+let r = {file, n: 1}
+let one = {file}
+let last = {
+    n: 1,
+    file
+}
+
+----------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (record
+      (identifier)
+      (pair
+        (identifier)
+        (number))))
+  (let_statement
+    (identifier)
+    (record
+      (identifier)))
+  (let_statement
+    (identifier)
+    (record
+      (pair
+        (identifier)
+        (number))
+      (identifier))))

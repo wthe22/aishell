@@ -595,7 +595,7 @@ re_test(name, '(?i)readme')  # (?i) = ignore case
 re_find(text, pattern) -> list | null
 ```
 
-First match as a list [whole, group1, group2, ...], or null if nothing matches.  
+First match as a list [whole, group1, group2, ...], or null if nothing matches. A group that took no part in the match is null.  
 
 ```balm
 let [_, major, minor] = re_find("v12.4", 'v(\d+)\.(\d+)')

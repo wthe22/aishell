@@ -1,0 +1,6 @@
+# Python's `a, b = 1, 2`: several names at once take a list pattern.
+# expect: syntax error: expected end of statement, found `,`
+# expect: hint: several names at once are a list pattern: let [a, b] = [1, 2]
+let width = 0
+let height = 0
+width, height = 3, 4

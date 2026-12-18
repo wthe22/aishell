@@ -13,6 +13,7 @@ pub mod fmt;
 pub mod glob;
 pub mod help;
 pub mod interp;
+pub mod issues;
 pub mod journal;
 pub mod json;
 pub mod lexer;

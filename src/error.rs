@@ -55,6 +55,15 @@ pub fn locate(span: Span) -> Option<(String, usize, usize, String)> {
     })
 }
 
+/// The source text a span covers.
+pub fn text(span: Span) -> Option<String> {
+    SOURCES.with(|s| {
+        let s = s.borrow();
+        let text: &str = &s.get(span.src as usize)?.text;
+        text.get(span.start as usize..span.end as usize).map(str::to_string)
+    })
+}
+
 fn span_text_len(span: Span) -> usize {
     SOURCES.with(|s| {
         let s = s.borrow();

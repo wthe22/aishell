@@ -178,7 +178,9 @@ Balm itself, [CLAUDE.md](CLAUDE.md) has the map of the repository.
 
 To find out how well that works in practice, Balm can keep a record of its own use, on your
 machine only: `balm feedback "..."` stores a note, and `BALM_LOG=1` logs every run with its
-errors. [agents/](agents/README.md) has the instructions that make a coding agent use Balm in all
+errors. Agents also warn each other: a problem one of them runs into goes into `balm issues`,
+with what to do instead, and the others see it there until a balm with the fix is installed.
+[agents/](agents/README.md) has the instructions that make a coding agent use Balm in all
 your projects and leave such notes, and a script that turns them into a report.
 
 ## Status and honest limitations

@@ -73,6 +73,7 @@ node web/serve.mjs                        # the playground at http://localhost:8
 | `src/dry.rs`            | the dry run (`--dry-run`, `--allow`, `BALM_DRY_RUN`): every function that changes something asks `dry::skip()` where it is about to act |
 | `src/vfs.rs`            | the file system as a script sees it: the disk, plus in a dry run what the skipped steps would have changed. Every file function reads through it |
 | `src/journal.rs`        | what Balm writes down about its own use: `balm feedback` notes, and the run log that `BALM_LOG` turns on (both in `~/.balm` or `$BALM_HOME`) |
+| `src/issues.rs`         | `balm issues`: known problems that agent sessions report to each other, listed until a binary built after the fix runs (`issues.jsonl` there) |
 | `scripts/usage-report.balm` | turns those two files into a report (see "The usage experiment" below) |
 | `scripts/privacy-check.balm` | run before every commit and push: looks for this machine's paths, names and addresses, and those of the projects in `~/.balm`, in what git would publish |
 | `agents/`               | what makes an agent in another project use Balm and leave notes: the skill (`SKILL.md`, and `recreate.md` for re-creating a script in Balm), the pointer for a global instructions file, how to install them |
@@ -97,6 +98,9 @@ on purpose):
   `missing:` `docs:` `good:` `skipped:` `recreated:`.
 - `runs.jsonl`: one line per run where `BALM_LOG=1` is set: mode, exit code, the errors shown,
   the text of the program, and for a dry run the number of steps it listed.
+- `issues.jsonl`: known problems that sessions warn each other about, `balm issues` (each with
+  what to do instead). Unlike a note, an issue is read by the other sessions, so it is the
+  queue to work through first.
 - `recreated/<project>/*.balm`: scripts of other projects that a session re-created in Balm
   when the owner asked for it ("read `<script>` and try to re-create it with balm"), following
   `agents/skill/recreate.md`.
@@ -122,7 +126,13 @@ target/release/balm.exe scripts/usage-report.balm --mark   # only after the find
    in motion, run it there with `BALM_DRY_RUN=1`, read the list, and stop: a dry run still
    reads files and sends GET requests, and it is a preview, not a sandbox.
 3. Fix it the usual way (code, test, docs: cheat sheet first). Often the right fix is a better
-   error hint or one line under `balm cheatsheet gotchas`, not a new feature.
+   error hint or one line under `balm cheatsheet gotchas`, not a new feature. Then close the
+   issue with the binary that has the fix, `target/release/balm.exe issues resolve <n> '<what
+   changed>'`, never with the installed `balm`: the build time of the binary that resolves is
+   what decides which builds stop listing it (`balm issues seen <n> '<why>'` with that binary
+   undoes a resolve, and is what a session does when the fix was none). An issue that is not
+   Balm's problem (a mistake in
+   the script, a duplicate): `balm issues drop <n> '<why>'`.
 4. **The log is private and this repository is public.** It holds code and paths from the
    owner's other projects. Never copy any of it into a commit, a test, a doc, an issue or a
    release note: write a made-up example that shows the same thing. Before every commit and

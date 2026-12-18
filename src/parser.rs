@@ -140,12 +140,9 @@ impl<'a> Parser<'a> {
                 };
                 if let Some(hint) = foreign_habit(before, found.as_deref()) {
                     e = e.hint(hint);
-                } else if let (Some(name), Tok::Comma) = (before, other) {
-                    // `{name, count: 0}` reads as a block that begins with the expression `name`
-                    e = e.hint(format!(
-                        "in a record every field is written `name: value`: {{{name}: {name}, ...}}. \
-                         (Several names at once: let [a, b] = [1, 2])"
-                    ));
+                } else if let (Some(_), Tok::Comma) = (before, other) {
+                    // `a, b = 1, 2`
+                    e = e.hint("several names at once are a list pattern: let [a, b] = [1, 2]");
                 } else if let Some(name) = before {
                     e = e.hint(format!(
                         "to run the external command `{name}`, start the line with a dollar sign: `$ {name} ...`"
@@ -692,7 +689,10 @@ impl<'a> Parser<'a> {
                 Ok(self.mk(ExprKind::List(items), start))
             }
             Tok::LBrace => {
-                if self.looks_like_record() {
+                // `{name}` where a value is expected is the record {name: name}; a block that
+                // only names a variable says nothing more than the name does
+                let one_name = matches!(self.peek_at(1), Tok::Ident(_)) && matches!(self.peek_at(2), Tok::RBrace);
+                if one_name || self.looks_like_record() {
                     self.record(start)
                 } else {
                     let b = self.block()?;
@@ -796,7 +796,8 @@ impl<'a> Parser<'a> {
         Ok(self.mk(ExprKind::Lambda(def), start))
     }
 
-    /// At `{`: record literal (`{}`, `{key: ...}`, `{...spread}`, `{[expr]: ...}`) or block?
+    /// At `{`: record literal (`{}`, `{key: ...}`, `{name, ...}`, `{...spread}`, `{[expr]: ...}`)
+    /// or block?
     fn looks_like_record(&self) -> bool {
         let mut i = self.pos + 1;
         while matches!(self.toks.get(i).map(|t| &t.tok), Some(Tok::Newline)) {
@@ -806,7 +807,8 @@ impl<'a> Parser<'a> {
         let second = self.toks.get(i + 1).map(|t| &t.tok);
         match first {
             Tok::RBrace | Tok::Ellipsis => true,
-            Tok::Ident(_) | Tok::Str(_) | Tok::Int(_) => matches!(second, Some(Tok::Colon)),
+            Tok::Ident(_) => matches!(second, Some(Tok::Colon | Tok::Comma)),
+            Tok::Str(_) | Tok::Int(_) => matches!(second, Some(Tok::Colon)),
             t if t.is_keyword() => matches!(second, Some(Tok::Colon)),
             Tok::LBracket => {
                 let mut depth = 0usize;
@@ -846,6 +848,18 @@ impl<'a> Parser<'a> {
                 entries.push(RecEntry::Computed(key, self.expr()?));
             } else {
                 let kspan = self.span();
+                // `{name, ...}`: a name alone is the field `name` with the variable's value
+                if let (Tok::Ident(n), Tok::Comma | Tok::RBrace | Tok::Newline) = (self.peek(), self.peek_at(1)) {
+                    let name = n.clone();
+                    self.advance();
+                    entries.push(RecEntry::Pair(name.clone(), Expr { kind: ExprKind::Ident(name), span: kspan }));
+                    self.skip_newlines();
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                    self.skip_newlines();
+                    continue;
+                }
                 let key = match self.advance().tok {
                     Tok::Ident(n) => Ok(n),
                     Tok::Int(i) => Ok(i.to_string()),
@@ -935,7 +949,8 @@ impl<'a> Parser<'a> {
             }
             self.advance();
             self.skip_newlines();
-            let body = if self.at(&Tok::LBrace) && !self.looks_like_record() {
+            // as in a lambda: directly after `=>`, `{}` is an empty block
+            let body = if self.at(&Tok::LBrace) && (matches!(self.peek_at(1), Tok::RBrace) || !self.looks_like_record()) {
                 let bstart = self.span();
                 let b = self.block()?;
                 self.mk(ExprKind::Block(b), bstart)

@@ -1,0 +1,7 @@
+# `for a, b in list` gives (index, item): written the other way round, the "line" is a number.
+# expect: type error: re_test(): argument 1 must be a str, got int
+# expect: hint: `line` is the index here: `for a, b in list` gives (index, item)
+# expect: usage: re_test(text, pattern) -> bool
+for line, i in ["one", "two"] {
+    if re_test(line, 'o') { print(i) }
+}
