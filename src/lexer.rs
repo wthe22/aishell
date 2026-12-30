@@ -479,7 +479,14 @@ impl<'a> Lexer<'a> {
             while self.at(e).map(is_ident_char).unwrap_or(false) {
                 e += 1;
             }
-            return Err(self.error("invalid number literal", start, e));
+            let mut error = self.error("invalid number literal", start, e);
+            // `{total:.2f}` written where no string is around it
+            let line = &self.src[self.src[..start].rfind('\n').map(|i| i + 1).unwrap_or(0)..start];
+            let after_colon_in_braces = line.rfind('{').map(|i| line[i..].contains(':')).unwrap_or(false);
+            if after_colon_in_braces && matches!(&self.src[self.pos..e], "f" | "e" | "d" | "x" | "s" | "b" | "o") {
+                error = error.hint("a format like `:.2f` works inside a string: \"{value:.2f}\"; outside one, call format(value, \".2f\")");
+            }
+            return Err(error);
         }
         let text: String = self.src[start..self.pos].chars().filter(|c| *c != '_').collect();
         if is_float {

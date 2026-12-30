@@ -333,6 +333,82 @@ south        1    10.00
 
 CSV fields are always text; convert with `int()` and `float()` where you calculate.
 
+### Count and collect in one pass
+
+`count_by()` and `group_by()` answer one question each. When one loop over the data has to answer
+several, `inc()` adds under a key and `push_to()` appends under a key, and neither needs the key
+to be there yet.
+
+```balm
+# sample data
+write("events.log", "open ana\nread bo 120\nread ana 80\nrestarting\nwrite ana 300\n")
+
+let count = {}                          # events per kind
+let bytes = {}                          # bytes per user
+let kinds = {}                          # the kinds each user used
+for line in read_lines("events.log") {
+    let parts = line.split()
+    if len(parts) < 2 { continue }
+    let [kind, user] = parts[..2]
+    count.inc(kind)
+    bytes.inc(user, int(parts.get(2, "0")))
+    kinds.push_to(user, kind)
+}
+print(count)
+print(bytes)
+print(kinds.map_values(unique))
+```
+
+```output
+{open: 1, read: 2, write: 1}
+{ana: 380, bo: 120}
+{ana: ["open", "read", "write"], bo: ["read"]}
+```
+
+### Read an Excel workbook
+
+`read_xlsx()` gives every sheet as rows of cells, typed as the sheet shows them: text, numbers,
+dates as `"2026-03-01"`, an empty cell as null.
+
+```balm
+let book = read_xlsx("orders.xlsx")              # {sheet name: rows}
+for name, rows in book {
+    print("{name}: {len(rows)} rows, {len(rows.get(0, []))} columns")
+}
+let [head, ...rows] = values(book)[0]            # the first sheet; its row 1 holds the column names
+let orders = rows.map(r => from_items(zip(head, r)))
+print(table(orders.filter(o => o.qty != null && o.qty > 5)))
+```
+
+Two versions of a workbook compare cell by cell, because row i of the list is row i + 1 of the
+sheet in both:
+
+```balm
+let [old, new] = [read_xlsx("old.xlsx"), read_xlsx("new.xlsx")]
+for name, rows in new {
+    let before = old.get(name, [])
+    for i, row in rows {
+        for c, cell in row {
+            let was = before.get(i, []).get(c)
+            if cell != was { print("{name} row {i + 1} column {c + 1}: {was} -> {cell}") }
+        }
+    }
+}
+```
+
+### Look inside a zip archive
+
+```balm
+let f = "report.docx"                            # .docx, .xlsx, .jar and .epub are zip archives
+for name in zip_names(f).filter(n => n.ends_with(".xml")) {
+    print(name, len(re_find_all(read_zip(f, name), '<w:p[ >]')))
+}
+let dir = tempdir()
+defer rm(dir)
+let files = unzip("photos.zip", dir)             # for what is not text: unpack, then look
+print(files.map(p => "{basename(p)} {human_size(stat(p).size)}").join("\n"))
+```
+
 ### Summarize a log file
 
 ```balm

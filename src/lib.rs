@@ -25,3 +25,5 @@ pub mod term;
 pub mod toml;
 pub mod value;
 pub mod vfs;
+pub mod xlsx;
+pub mod zip;

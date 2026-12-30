@@ -39,6 +39,10 @@ assert_eq(bad.kind, "json")
 let not_json = try { to_json(print) } catch e { e.kind }
 assert_eq(not_json, "json")
 assert_eq(keys(from_json('{"z": 1, "a": 2}')), ["z", "a"])
+# a second argument is what text that is not JSON gives (as int("x", 0) does)
+assert_eq([from_json("oops", null), from_json("[1", []), from_json("7", 0), from_json("null", 0)], [null, [], 7, null])
+assert_eq(["starting", '{"id": 1}', "[2]", "done"].map(l => from_json(l, null)).filter(x => x != null), [{id: 1}, [2]])
+assert_eq(try { from_json(5, null) } catch e { e.kind }, "type")
 
 # --- CSV
 let csv = "name,age,note\nann,30,\"likes, commas\"\nbob,25,\"says \"\"hi\"\"\"\n"
@@ -128,6 +132,15 @@ assert_eq(parse_date("1970-01-02 00:00:00", "%Y-%m-%d %H:%M:%S") - parse_date("1
 assert_eq(parse_date("2026-03-02") - parse_date("2026-03-01"), 86400.0)
 assert_eq(date("%Y-%m-%d", parse_date("2026-03-01")), "2026-03-01")
 assert_eq(date("%Y-%m-%d %H:%M:%S", parse_date("2026-03-01 14:05:09")), "2026-03-01 14:05:09")
+# a third argument shows the time somewhere else: "utc", or a distance from UTC
+assert_eq(date("%Y-%m-%d %H:%M %z", 0, "+07:00"), "1970-01-01 07:00 +0700")
+assert_eq([date("%H:%M", 0, "utc"), date("%H:%M", 0, "-0330"), date("%H:%M", 0, "+7"), date("%d %H", 0, "-12")], ["00:00", "20:30", "07:00", "31 12"])
+assert_eq(date("%Y-%m-%d %H:%M", parse_date("2026-03-01T23:30:00Z"), "+07:00"), "2026-03-02 06:30")
+assert_eq(date("%H:%M", 0, "local"), date("%H:%M", 0))
+assert_eq(date(null, 0, "UTC"), "1970-01-01 00:00:00")
+for zone in ["Asia/Tokyo", "+25", "7", "+7:99", ""] {
+    assert("is not known" in (try { date("%H", 0, zone) } catch e { e.msg }), zone)
+}
 let bad_date = try { parse_date("not a date") } catch e { e.msg }
 assert(bad_date.contains("not a date"), bad_date)
 

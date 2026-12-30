@@ -303,7 +303,7 @@ pub fn register(v: &mut Vec<Builtin>) {
             Ok(Value::list(out))
         });
     reg!(v, "lists", "zip", "zip(...lists) -> list",
-        "Pair up items from several lists; stops at the shortest.\n  zip([1, 2], [\"a\", \"b\"])  # [[1, \"a\"], [2, \"b\"]]",
+        "Pair up items from several lists; stops at the shortest.\nFor a zip archive see zip_names(), read_zip() and unzip(); for an Excel file read_xlsx().\n  zip([1, 2], [\"a\", \"b\"])  # [[1, \"a\"], [2, \"b\"]]",
         |_it, a| {
             a.arity(2, usize::MAX)?;
             let lists: Vec<Vec<Value>> = (0..a.len()).map(|i| a.items(i)).collect::<Res<_>>()?;
@@ -656,6 +656,49 @@ pub fn register(v: &mut Vec<Builtin>) {
                 Some(x) if !x.is_null() => x,
                 _ => a.get(2).clone(),
             })
+        });
+    reg!(v, "records", "inc", "inc(record, key, by?) -> number",
+        "Add to the number under a key, in place, starting from 0 when the key is not there yet: a counter or a\nrunning total per key, without the `r[k] = r.get(k, 0) + 1` dance. Returns the new number.\n  let seen = {}\n  for w in words { seen.inc(w) }               # like count_by(), but while looping\n  totals.inc(row.shop, float(row.amount))",
+        |_it, a| {
+            a.arity(2, 3)?;
+            let r = a.record(0)?;
+            let key = a.str(1)?;
+            let by = if a.len() == 3 { a.get(2).clone() } else { Value::Int(1) };
+            let now = r.borrow().get(&*key).cloned().unwrap_or(Value::Int(0));
+            let sum = match (&now, &by) {
+                (Value::Int(x), Value::Int(y)) => match x.checked_add(*y) {
+                    Some(n) => Value::Int(n),
+                    None => return a.fail("integer overflow"),
+                },
+                _ => match (now.as_f64(), by.as_f64()) {
+                    (Some(x), Some(y)) => Value::Float(x + y),
+                    (None, _) => {
+                        return Err(super::type_err(format!("inc(): the value under {} is {}, not a number", crate::value::quote_str(&key), now.type_name())))
+                    }
+                    (_, None) => return a.bad(2, "a number"),
+                },
+            };
+            r.borrow_mut().insert(key.to_string(), sum.clone());
+            Ok(sum)
+        });
+    reg!(v, "records", "push_to", "push_to(record, key, ...items) -> list",
+        "Append items to the list under a key, in place, starting a new list when the key is not there yet:\ngrouping while looping. Returns that list. It keeps an item that comes again: for each item once,\nfinish with rec.map_values(unique).\n  let by_ext = {}\n  for f in walk(\".\") { by_ext.push_to(ext(f), f) }   # like group_by(), but while looping",
+        |_it, a| {
+            a.arity(2, usize::MAX)?;
+            let r = a.record(0)?;
+            let key = a.str(1)?;
+            let list = match r.borrow().get(&*key) {
+                None => Value::list(vec![]),
+                Some(Value::List(l)) => Value::List(l.clone()),
+                Some(other) => {
+                    return Err(super::type_err(format!("push_to(): the value under {} is {}, not a list", crate::value::quote_str(&key), other.type_name())))
+                }
+            };
+            if let Value::List(l) = &list {
+                l.borrow_mut().extend(a.vals[2..].iter().cloned());
+            }
+            r.borrow_mut().entry(key.to_string()).or_insert_with(|| list.clone());
+            Ok(list)
         });
     reg!(v, "records", "dig", "dig(value, ...path) -> value | null",
         "Follow a path of keys and indexes into nested data; null as soon as a step is missing.\n  dig(response, \"data\", \"items\", 0, \"name\")",

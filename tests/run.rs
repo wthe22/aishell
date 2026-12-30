@@ -518,8 +518,11 @@ fn dry_run_lists_what_a_real_run_changes() {
             .collect()
     };
 
+    // an archive from outside the lab: four files and an empty directory
+    let unzip = format!("unzip(\"{}/tests/data/sample.zip\", \"unpacked/here\")", env!("CARGO_MANIFEST_DIR").replace('\\', "/"));
     // (the program, how many steps a dry run lists)
     let mut programs = vec![
+        (unzip.as_str(), 5),
         ("write(\"out/deep/report.txt\", \"hello\\n\")", 1),
         ("write(\"notes.txt\", \"replaced\")", 1),
         ("append(\"notes.txt\", \"three\\n\")\nappend(\"fresh.log\", \"x\\n\")", 2),
@@ -587,6 +590,10 @@ fn dry_run_lists_what_a_real_run_changes() {
 #[test]
 fn a_dry_run_sees_its_own_steps() {
     let lab = Lab::new("dry-own");
+    let unpack = format!(
+        "let z = \"{}/tests/data/sample.zip\"\nlet files = unzip(z, \"u\")\nprint(files, read(\"u/dir/notes.txt\"), ls(\"u\"), is_dir(\"u/empty\"), len(read_lines(\"u/big.txt\")), zip_names(z) == files.map(f => relpath(f, \"u\")))",
+        env!("CARGO_MANIFEST_DIR").replace('\\', "/")
+    );
     // (the program, how many steps a dry run lists)
     let mut programs = vec![
         // written, copied, added to, read back; a directory is made once
@@ -690,6 +697,8 @@ let f = tempfile(".json")
 print(read(f) == "", exists(f))"#,
             3,
         ),
+        // an archive unpacked: its files can be read back
+        (unpack.as_str(), 5),
         // what a program would write is there, though not readable
         ("$ balm --version > v.txt\nprint(exists(\"v.txt\"), is_file(\"v.txt\"), ls(\".\").contains(\"v.txt\"))", 1),
     ];
@@ -905,6 +914,29 @@ fn command_line() {
     }
     assert!(styled(&["help", "split"]).starts_with("\x1b[1msplit(text, sep?, limit?) -> list\x1b[0m\n"));
     assert!(styled(&["help", "--markdown"]).starts_with("# Built-in function reference"));
+    // `balm run script.balm` is `balm script.balm`, as other tools have it; alone, it says what to type
+    let script = std::env::temp_dir().join(format!("balm-run-word-{}.balm", std::process::id()));
+    std::fs::write(&script, "print(\"ran\", args)").unwrap();
+    let (code, out, err) = run(&["run", script.to_str().unwrap(), "a"]);
+    assert_eq!((code, out.as_str()), (Some(0), "ran [\"a\"]\n"), "{}", err);
+    let _ = std::fs::remove_file(&script);
+    let (code, _, err) = run(&["run"]);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("to run a script, name its file: balm script.balm"), "{}", err);
+    // what a thing is called elsewhere leads to the function that does it here
+    for (word, function) in [("include", "import(path)"), ("xlsx", "read_xlsx(path)"), ("tally", "inc(record, key, by?)"), ("setdefault", "push_to(record, key, ...items)")] {
+        let (code, out, _) = run(&["help", word]);
+        assert!(code == Some(0) && out.starts_with(function), "help {}: {}", word, out);
+    }
+    assert!(run(&["help", "zip"]).1.contains("For a zip archive see zip_names(), read_zip() and unzip()"));
+    // a search may be several words, and looks below the first sentence when nothing has them there
+    let (code, out, _) = run(&["help", "time zone"]);
+    assert!(code == Some(0) && out.contains("date(format?, timestamp?, zone?)"), "{}", out);
+    let (_, out, _) = run(&["help", "offset"]);
+    assert!(out.contains("date(format?, timestamp?, zone?)") && out.contains("hash_file(path, options?)"), "{}", out);
+    let (_, out, _) = run(&["help", "json"]);
+    assert!(out.contains("from_json(") && !out.contains("tempfile("), "{}", out);
+    assert_eq!(run(&["help", "no such thing anywhere"]).0, Some(1));
     // syntax errors exit with 2 and never run anything
     let (code, out, err) = run(&["-c", "print(\"before\")\nlet = 3"]);
     assert_eq!(code, Some(2), "{}", err);

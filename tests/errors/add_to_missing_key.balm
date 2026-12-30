@@ -1,0 +1,4 @@
+# expect: the record has no key "b"
+# expect: record.inc(key, n) adds a number, record.push_to(key, item) appends to a list
+let counts = {a: 1}
+counts["b"] += 1

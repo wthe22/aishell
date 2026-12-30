@@ -10,14 +10,14 @@ A `?` after a parameter means it is optional. From the command line, `balm help 
 - [Strings](#strings): [`upper`](#upper) [`lower`](#lower) [`capitalize`](#capitalize) [`trim`](#trim) [`trim_start`](#trim_start) [`trim_end`](#trim_end) [`split`](#split) [`lines`](#lines) [`chars`](#chars) [`join`](#join) [`replace`](#replace) [`starts_with`](#starts_with) [`ends_with`](#ends_with) [`strip_prefix`](#strip_prefix) [`strip_suffix`](#strip_suffix) [`repeat`](#repeat) [`pad_left`](#pad_left) [`pad_right`](#pad_right) [`truncate`](#truncate) [`indent`](#indent) [`dedent`](#dedent) [`ord`](#ord) [`chr`](#chr) [`format`](#format) [`version_cmp`](#version_cmp) [`human_size`](#human_size) [`human_duration`](#human_duration)
 - [Regular expressions](#regular-expressions): [`re_test`](#re_test) [`re_find`](#re_find) [`re_groups`](#re_groups) [`re_find_all`](#re_find_all) [`re_replace`](#re_replace) [`re_matches`](#re_matches) [`re_split`](#re_split) [`re_escape`](#re_escape)
 - [Lists](#lists): [`push`](#push) [`pop`](#pop) [`insert`](#insert) [`remove`](#remove) [`concat`](#concat) [`first`](#first) [`last`](#last) [`take`](#take) [`skip`](#skip) [`slice`](#slice) [`reverse`](#reverse) [`sort`](#sort) [`sort_by`](#sort_by) [`unique`](#unique) [`flatten`](#flatten) [`zip`](#zip) [`enumerate`](#enumerate) [`chunk`](#chunk) [`map`](#map) [`filter`](#filter) [`reduce`](#reduce) [`each`](#each) [`find`](#find) [`find_index`](#find_index) [`any`](#any) [`all`](#all) [`flat_map`](#flat_map) [`group_by`](#group_by) [`count_by`](#count_by) [`partition`](#partition) [`contains`](#contains) [`index_of`](#index_of) [`count`](#count)
-- [Records](#records): [`keys`](#keys) [`values`](#values) [`items`](#items) [`from_items`](#from_items) [`has`](#has) [`get`](#get) [`dig`](#dig) [`merge`](#merge) [`pick`](#pick) [`omit`](#omit) [`map_values`](#map_values)
+- [Records](#records): [`keys`](#keys) [`values`](#values) [`items`](#items) [`from_items`](#from_items) [`has`](#has) [`get`](#get) [`inc`](#inc) [`push_to`](#push_to) [`dig`](#dig) [`merge`](#merge) [`pick`](#pick) [`omit`](#omit) [`map_values`](#map_values)
 - [Math](#math): [`sum`](#sum) [`avg`](#avg) [`min`](#min) [`max`](#max) [`min_by`](#min_by) [`max_by`](#max_by) [`abs`](#abs) [`floor`](#floor) [`ceil`](#ceil) [`round`](#round) [`sqrt`](#sqrt) [`log`](#log) [`random`](#random) [`random_int`](#random_int) [`shuffle`](#shuffle) [`choice`](#choice)
-- [Files and directories](#files-and-directories): [`read`](#read) [`read_lines`](#read_lines) [`write`](#write) [`write_lines`](#write_lines) [`append`](#append) [`exists`](#exists) [`is_file`](#is_file) [`is_dir`](#is_dir) [`ls`](#ls) [`walk`](#walk) [`glob`](#glob) [`glob_match`](#glob_match) [`mkdir`](#mkdir) [`rm`](#rm) [`cp`](#cp) [`mv`](#mv) [`stat`](#stat) [`touch`](#touch) [`tempdir`](#tempdir) [`tempfile`](#tempfile) [`edit`](#edit) [`grep`](#grep) [`chmod`](#chmod)
+- [Files and directories](#files-and-directories): [`read`](#read) [`read_lines`](#read_lines) [`write`](#write) [`write_lines`](#write_lines) [`append`](#append) [`exists`](#exists) [`is_file`](#is_file) [`is_dir`](#is_dir) [`ls`](#ls) [`walk`](#walk) [`zip_names`](#zip_names) [`read_zip`](#read_zip) [`unzip`](#unzip) [`glob`](#glob) [`glob_match`](#glob_match) [`mkdir`](#mkdir) [`rm`](#rm) [`cp`](#cp) [`mv`](#mv) [`stat`](#stat) [`touch`](#touch) [`tempdir`](#tempdir) [`tempfile`](#tempfile) [`edit`](#edit) [`grep`](#grep) [`chmod`](#chmod)
 - [Paths](#paths): [`basename`](#basename) [`dirname`](#dirname) [`ext`](#ext) [`stem`](#stem) [`with_ext`](#with_ext) [`join_path`](#join_path) [`abspath`](#abspath) [`relpath`](#relpath) [`native_path`](#native_path) [`cwd`](#cwd) [`cd`](#cd) [`home`](#home)
 - [Processes](#processes): [`run`](#run) [`spawn`](#spawn) [`wait`](#wait) [`kill`](#kill) [`is_running`](#is_running) [`pid`](#pid) [`which`](#which)
 - [System and environment](#system-and-environment): [`os`](#os) [`arch`](#arch) [`cpu_count`](#cpu_count) [`term_size`](#term_size) [`exe_path`](#exe_path) [`script_path`](#script_path) [`script_dir`](#script_dir) [`parse_args`](#parse_args)
 - [Time](#time): [`sleep`](#sleep) [`now`](#now) [`clock`](#clock) [`date`](#date) [`date_utc`](#date_utc) [`parse_date`](#parse_date)
-- [Data formats and encoding](#data-formats-and-encoding): [`to_json`](#to_json) [`from_json`](#from_json) [`read_json`](#read_json) [`write_json`](#write_json) [`from_toml`](#from_toml) [`read_toml`](#read_toml) [`from_csv`](#from_csv) [`to_csv`](#to_csv) [`base64_encode`](#base64_encode) [`base64_decode`](#base64_decode) [`sha256`](#sha256) [`hash`](#hash) [`hash_file`](#hash_file) [`url_encode`](#url_encode) [`url_decode`](#url_decode) [`uuid`](#uuid)
+- [Data formats and encoding](#data-formats-and-encoding): [`to_json`](#to_json) [`from_json`](#from_json) [`read_json`](#read_json) [`write_json`](#write_json) [`from_toml`](#from_toml) [`read_toml`](#read_toml) [`read_xlsx`](#read_xlsx) [`from_csv`](#from_csv) [`to_csv`](#to_csv) [`base64_encode`](#base64_encode) [`base64_decode`](#base64_decode) [`sha256`](#sha256) [`hash`](#hash) [`hash_file`](#hash_file) [`url_encode`](#url_encode) [`url_decode`](#url_decode) [`uuid`](#uuid)
 - [Network](#network): [`fetch`](#fetch) [`download`](#download)
 - [Control and testing](#control-and-testing): [`assert`](#assert) [`assert_eq`](#assert_eq) [`exit`](#exit) [`help`](#help) [`import`](#import) [`timeout`](#timeout) [`retry`](#retry)
 
@@ -844,6 +844,7 @@ zip(...lists) -> list
 ```
 
 Pair up items from several lists; stops at the shortest.  
+For a zip archive see zip_names(), read_zip() and unzip(); for an Excel file read_xlsx().  
 
 ```balm
 zip([1, 2], ["a", "b"])  # [[1, "a"], [2, "b"]]
@@ -1112,6 +1113,36 @@ Look up a record key or list index without failing: returns the default (or null
 ```balm
 config.get("port", 8080)
 args.get(0) ?? "help"
+```
+
+### inc
+
+```
+inc(record, key, by?) -> number
+```
+
+Add to the number under a key, in place, starting from 0 when the key is not there yet: a counter or a  
+running total per key, without the `r[k] = r.get(k, 0) + 1` dance. Returns the new number.  
+
+```balm
+let seen = {}
+for w in words { seen.inc(w) }               # like count_by(), but while looping
+totals.inc(row.shop, float(row.amount))
+```
+
+### push_to
+
+```
+push_to(record, key, ...items) -> list
+```
+
+Append items to the list under a key, in place, starting a new list when the key is not there yet:  
+grouping while looping. Returns that list. It keeps an item that comes again: for each item once,  
+finish with rec.map_values(unique).  
+
+```balm
+let by_ext = {}
+for f in walk(".") { by_ext.push_to(ext(f), f) }   # like group_by(), but while looping
 ```
 
 ### dig
@@ -1457,10 +1488,56 @@ walk(dir?, options?) -> list
 All files under a directory, recursively, as sorted paths. Hidden entries (starting with `.`) are skipped.  
 Options: {dirs: true} also lists directories, {hidden: true} includes hidden entries (for the Windows "hidden"  
 attribute, which this does not look at, test stat(path).hidden),  
-{depth: n} limits how deep it goes (1 = only the directory's own entries). Links to directories are listed, not followed.  
+{depth: n} limits how deep it goes (1 = only the directory's own entries),  
+{skip: ["node_modules", "venv", "*.pyc"]} leaves out entries with these names (wildcards allowed) and never  
+enters such a directory. Links to directories are listed, not followed.  
 
 ```balm
 walk("src").filter(f => f.ends_with(".rs"))
+walk(".", {skip: ["node_modules", "target"]})
+```
+
+### zip_names
+
+```
+zip_names(path) -> list
+```
+
+The names of the files in a zip archive, in the order the archive lists them (folders are not listed).  
+An .xlsx, .docx, .jar or .epub file is a zip archive too.  
+
+```balm
+zip_names("report.docx").filter(n => n.ends_with(".xml"))
+```
+
+### read_zip
+
+```
+read_zip(path, name, options?) -> str
+```
+
+Read one file of a zip archive as text, without unpacking the archive (see read() for the encodings  
+and {lossy: true}). zip_names(path) lists what is in it; unzip() is for files that are not text.  
+
+```balm
+read_zip("book.epub", "META-INF/container.xml")
+for n in zip_names(f).filter(n => n.ends_with(".xml")) { print(n, len(read_zip(f, n))) }
+```
+
+### unzip
+
+```
+unzip(path, directory) -> list
+```
+
+Unpack a zip archive into a directory (created if needed) and return the paths of the files written.  
+A file that is already there is replaced. An archive with a name that would land outside the  
+directory (`../x`) is refused before anything is written.  
+
+```balm
+let t = tempdir()
+defer rm(t)
+for f in unzip("photos.zip", t) { print(f, stat(f).size) }
 ```
 
 ### glob
@@ -1994,15 +2071,18 @@ print("took {human_duration(clock() - t)}")
 ### date
 
 ```
-date(format?, timestamp?) -> str
+date(format?, timestamp?, zone?) -> str
 ```
 
 Format a time in the local time zone (default: now, as "%Y-%m-%d %H:%M:%S"). Uses strftime codes.  
+A third argument shows it in another time zone: "utc", or an offset from UTC written "+07:00",  
+"-03:30" or "+7" (zone names such as Asia/Tokyo are not understood).  
 
 ```balm
 date()                    # "2026-03-01 14:05:09"
 date("%Y%m%d-%H%M%S")     # for file names
 date("%H:%M", stat(f).modified)
+date("%Y-%m-%d %H:%M", parse_date("2026-03-01T23:30:00Z"), "+07:00")   # "2026-03-02 06:30"
 ```
 
 ### date_utc
@@ -2021,6 +2101,7 @@ parse_date(text, format?) -> float
 
 Parse a date/time into seconds since the epoch. Without a format, accepts ISO 8601 / RFC 3339 and  
 common forms like "2026-03-01" or "2026-03-01 14:05:09" (local time unless an offset is given).  
+So a text cut out of a UTC time must keep its Z, or get it back: parse_date(text + "Z").  
 With a format the text must have exactly that form: parse_date("2026/03/01", "%Y/%m/%d").  
 
 ```balm
@@ -2048,14 +2129,17 @@ to_json("café", {ascii: true})          # "caf\u00e9"
 ### from_json
 
 ```
-from_json(text) -> value
+from_json(text, fallback?) -> value
 ```
 
 Parse JSON text into Balm values: objects become records, arrays become lists.  
+With a second argument, text that is not JSON gives that value instead of an error (as int("x", 0) does):  
+the way to pick the JSON lines out of a program's mixed output.  
 
 ```balm
 let pkg = from_json(read("package.json"))
 $(gh api repos/owner/name).from_json().stargazers_count
+out.lines().map(l => from_json(l, null)).filter(x => x != null)
 ```
 
 ### read_json
@@ -2106,6 +2190,25 @@ Read and parse a TOML file (see from_toml).
 
 ```balm
 let name = read_toml("pyproject.toml").project.name
+```
+
+### read_xlsx
+
+```
+read_xlsx(path) -> record
+```
+
+Read the cells of an Excel workbook (.xlsx): a record of sheet name -> rows, in the order of the tabs.  
+Each row is a list, and row i is row i + 1 of the sheet; every row of a sheet has the same length.  
+A cell is what the sheet shows: text is a str, a number an int or float, a date "2026-03-01"  
+(with a time: "2026-03-01 14:05:00"), an empty cell null. A formula gives its last calculated value.  
+There is no writing of .xlsx: write a CSV (to_csv), which Excel opens.  
+
+```balm
+let book = read_xlsx("orders.xlsx")
+keys(book)                                      # the sheet names
+let [head, ...rows] = values(book)[0]           # the first sheet
+rows.map(r => from_items(zip(head, r)))         # as records, when row 1 holds the column names
 ```
 
 ### from_csv

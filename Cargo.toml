@@ -1,6 +1,6 @@
 [package]
 name = "balm"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.87"
 description = "Balm: a scripting shell with real data, strict errors, and commands without quoting pain"
@@ -33,6 +33,8 @@ indexmap = "2"
 regex = "1"
 ureq = { version = "2", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Unpacking the entries of a zip archive (read_zip, unzip, read_xlsx).
+miniz_oxide = "0.9"
 
 # The interactive shell's line editor. A browser has no terminal to edit lines in.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

@@ -1,0 +1,7 @@
+# expect: fn(h) takes 1 argument, but 3 were given
+# expect: `get` is a function of this script, defined on line 5: it took the place of the built-in get() here
+let counts = {a: 1}
+let at = {x: 0}
+let get = h => if h in at { at[h] } else { 0 }
+print(get("x"))
+print(counts.get("a", 0))

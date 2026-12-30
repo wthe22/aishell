@@ -1,27 +1,30 @@
 ---
 name: balm
-description: Balm is a scripting shell installed on this machine (command `balm`) that its owner is trying out and wants feedback on. Read this before shell work that takes more than a couple of commands (looping over files, taking command output apart, JSON or CSV, text processing, anything you would otherwise write as a bash or PowerShell pipeline or a throwaway Python script), whenever the user mentions Balm, and when the user asks to re-create, port or rewrite a script in Balm.
+description: Balm is a scripting shell installed on this machine (command `balm`) that its owner is trying out and wants feedback on. Read this before shell work that takes more than a couple of commands (looping over files, taking command output apart, JSON or CSV, reading zip archives or Excel workbooks, text processing, anything you would otherwise write as a bash or PowerShell pipeline or a throwaway Python script), whenever the user mentions Balm, and when the user asks to re-create, port or rewrite a script in Balm.
 ---
 
 # Balm: use it for shell work, then say how it went
 
 Balm is a small scripting language and shell made for the shell work coding agents do: commands
-without quoting rules, real lists and records, JSON, TOML and CSV built in, and errors that stop the
-script and say how to fix it. The owner of this machine is trying it out across their projects.
+without quoting rules, real lists and records, JSON, TOML and CSV built in, zip archives and Excel
+workbooks read without another tool, and errors that stop the script and say how to fix it. The owner of this machine is trying it out across their projects.
 What they want from you is honest feedback from real use: a note that says where Balm got in the
 way is worth more than a task forced through it.
 
 ## 1. Learn it: one command
 
 ```sh
-balm cheatsheet            # the whole language, about 400 lines: read it once per session
+balm cheatsheet            # the whole language, about 500 lines: read it once per session
 balm cheatsheet gotchas    # only the traps
 balm help split            # one function; `balm help json` searches
 balm issues                # problems other sessions found that this balm still has
 ```
 
 You have not seen Balm in training, and it is not bash, Python or JavaScript. Do not guess its
-syntax: read the cheat sheet before you write the first line.
+syntax: read the cheat sheet before you write the first line. It is about 32 KB: if your tools
+show you only the beginning of a long output, read it section by section instead (`balm
+cheatsheet run`, then `rules values strings collections syntax commands files-and-data errors
+builtins gotchas bash-to-balm`).
 
 The cheat sheet ends, on stderr, with the known issues of this balm when there are any (`balm
 issues` prints them alone). Each one is a problem that another session ran into and that this
@@ -33,8 +36,9 @@ If the command `balm` is not found, say so to the user in one line and work as y
 ## 2. Use it where it fits
 
 It fits work with several steps or with data in it: surveying files, counting and comparing,
-taking the output of `git` or a build apart, reading and writing JSON or CSV, reshaping text,
-checking many things and reporting the ones that fail.
+taking the output of `git` or a build apart, reading and writing JSON or CSV, reading what is in
+a zip archive or an .xlsx workbook, reshaping text, checking many things and reporting the ones
+that fail.
 
 It is not worth it for one or two plain commands (`git status`, `cargo test`) or for programs
 that ask questions.

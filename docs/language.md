@@ -552,14 +552,14 @@ print(log(...["warn", "spread", "args"]))       # ... also spreads a list into a
 **Lambdas** are anonymous functions:
 
 ```balm
-let inc = x => x + 1                   # one parameter
+let next = x => x + 1                  # one parameter
 let add = (a, b) => a + b              # several, or none: () => 42
 let stats = (...xs) => {               # a block body; its last expression is the result
     let total = sum(xs)
     {count: len(xs), mean: total / len(xs)}
 }
 let also = fn(a, b = 1) { a + b }      # the long form, same thing
-print(inc(1), add(1, 2), stats(2, 4), also(1))
+print(next(1), add(1, 2), stats(2, 4), also(1))
 ```
 
 ```output

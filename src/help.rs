@@ -457,8 +457,17 @@ pub fn find(topic: Option<&str>) -> Result<Doc, String> {
     if topic == "--markdown" {
         return Ok(Doc::new(Style::Plain, markdown_reference()));
     }
-    let name = topic.trim_end_matches("()");
     let lower = topic.to_lowercase();
+    // What the thing is called elsewhere: the function that does it here.
+    let name = match lower.as_str() {
+        "include" | "source" | "require" | "load" => "import",
+        "excel" | "xls" | "xlsx" | "workbook" | "spreadsheet" => "read_xlsx",
+        "archive" | "zipfile" | "unpack" | "extract" => "unzip",
+        "setdefault" | "defaultdict" | "append_to" => "push_to",
+        "counter" | "tally" | "increment" | "incr" => "inc",
+        "timezone" | "tz" | "strftime" => "date",
+        _ => topic.trim_end_matches("()"),
+    };
     // `help for`, `help try`, `help $?`: language constructs live in the cheat sheet.
     // (Names that are also functions, like `int` and `range`, show the function, which is what was asked.)
     if builtins::lookup(name).is_none() {
@@ -499,12 +508,15 @@ pub fn find(topic: Option<&str>) -> Result<Doc, String> {
     if let Some((title, body)) = find_section(&lower) {
         return Ok(Doc::new(Style::Markdown, format!("## {}\n\n{}", title, body.trim())));
     }
-    // Last resort: functions whose name or summary mentions the word ("balm help json").
-    let related: Vec<&Builtin> = builtins::all()
-        .iter()
-        .filter(|b| b.name.contains(lower.as_str()) || summary(b).to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(lower.as_str())))
-        .collect();
-    if !related.is_empty() && lower.len() >= 3 {
+    // Last resort: functions that mention every word asked for ("balm help json", "balm help time
+    // zone") in their name or first sentence; if none does, those that mention them further down.
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| w.len() >= 3).collect();
+    let mentions = |text: &str, word: &str| text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(word));
+    let mut related: Vec<&Builtin> = builtins::all().iter().filter(|b| words.iter().all(|w| b.name.contains(w) || mentions(&summary(b), w))).collect();
+    if related.is_empty() {
+        related = builtins::all().iter().filter(|b| words.iter().all(|w| mentions(b.sig, w) || mentions(b.doc, w))).collect();
+    }
+    if !related.is_empty() && !words.is_empty() {
         let width = related.iter().map(|b| b.sig.len()).max().unwrap_or(0).min(46);
         let mut out = format!("Functions related to `{}`:\n\n", topic);
         for b in related {

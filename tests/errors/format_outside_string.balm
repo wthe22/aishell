@@ -1,0 +1,5 @@
+# expect: invalid number literal
+# expect: a format like `:.2f` works inside a string
+# exit: 2
+let total = 1234.5
+print({total:,.2f})

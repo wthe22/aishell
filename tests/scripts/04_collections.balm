@@ -230,3 +230,26 @@ let seen = []
 for [name, score] in [["a", 1], ["b", 2]] { seen.push("{name}={score}") }
 for i, pair in [["a", 1]] { seen.push("{i}:{pair[0]}") }
 assert_eq(seen, ["a=1", "b=2", "0:a"])
+
+# --- counting and collecting under a key that may be new
+let tally = {}
+for w in ["a", "b", "a"] { tally.inc(w) }
+assert_eq(tally, ["a", "b", "a"].count_by())
+assert_eq([tally.inc("a", 10), tally.inc("half", 0.5), tally.inc("half", 1), inc(tally, "b", -1)], [12, 0.5, 1.5, 0])
+assert_eq(tally, {a: 12, b: 0, half: 1.5})
+let groups = {}
+for w in ["apple", "avocado", "bean"] { groups.push_to(w[0], w) }
+assert_eq(groups, ["apple", "avocado", "bean"].group_by(w => w[0]))
+assert_eq([groups.push_to("b", "beet", "bok"), groups.push_to("new")], [["bean", "beet", "bok"], []])
+groups.push_to("new").push("via the list")
+assert_eq(groups.new, ["via the list"])
+assert_eq(try { tally.push_to("a", 1) } catch e { [e.kind, e.msg] }, ["type", 'push_to(): the value under "a" is int, not a list'])
+assert_eq(try { groups.inc("b") } catch e { [e.kind, e.msg] }, ["type", 'inc(): the value under "b" is list, not a number'])
+assert_eq(try { tally.inc("a", "1") } catch e { e.kind }, "type")
+assert_eq(try { tally.inc("a", 9223372036854775807) } catch e { e.msg }, "inc(): integer overflow")
+# `+=` under a key that is not there says what to use instead
+let plus = try { tally["nope"] += 1 } catch e { e }
+assert_eq(plus.kind, "key")
+assert("record.inc(key, n)" in plus.hint)
+# a mistyped field name keeps its own hint
+assert("did you mean `half`" in (try { tally.hlaf += 1 } catch e { e.hint }))

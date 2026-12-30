@@ -102,6 +102,10 @@ fn real_main() -> i32 {
         eprintln!("balm: --allow only means something in a dry run: add --dry-run");
         return 2;
     }
+    // `balm run script.balm`, as cargo, npm and deno have it (unless a file is really called `run`)
+    if argv.len() > 1 && argv[0] == "run" && !std::path::Path::new("run").exists() {
+        argv.remove(0);
+    }
     journal::begin(&argv);
     let code = dispatch(&argv);
     if dry::on() && !dry::nested() && runs_a_program(&argv) {
@@ -187,6 +191,9 @@ fn dispatch(argv: &[String]) -> i32 {
             Err(Ctl::Err(e)) => {
                 journal::error(&e);
                 eprintln!("balm: {}", e.msg);
+                if path == "run" {
+                    eprintln!("  to run a script, name its file: balm script.balm");
+                }
                 2
             }
             Err(_) => 2,

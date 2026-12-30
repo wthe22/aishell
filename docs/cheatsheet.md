@@ -14,7 +14,7 @@ a terminal gets colors (`NO_COLOR=1` for none) and the shell shows long texts a 
 ## Run
 
 ```text
-balm script.balm [args]      run a file; arguments arrive in `args` (list of str)
+balm script.balm [args]      run a file; arguments arrive in `args` (list of str); `balm run script.balm` too
 balm -c 'code' [args]        run a string
 balm - [args] < script       run stdin, e.g. a heredoc:  balm - <<'EOF' ... EOF
 balm                         REPL: echoes values, bare program names run, `cd dir`, and the
@@ -44,7 +44,7 @@ better: write a `.balm` file, or pipe the script on stdin.
 3. In a command `{x}` is exactly one argument (never split, never globbed); a list is spliced
    as several arguments; null is an error.
 4. Every failure is an error that stops the script: non-zero exit, missing file, field, index or
-   variable, wrong type. Opt out explicitly: `$?`, `try`, `?.`, `??`, `.get()`.
+   variable, wrong type. Opt out explicitly: `$?`, `try`, `?.`, `.get()`; `??` replaces a null only.
 5. No truthiness (conditions must be bool) and no implicit conversion (`"5" + 1` fails).
 6. `'single quotes'` are raw: no escapes, no interpolation. Use them for regex, Windows paths,
    JSON text and code. A literal `{` in a "double" string must be written `\{`.
@@ -66,6 +66,8 @@ better: write a `.balm` file, or pipe the script on stdin.
 2 ** 10  # => 1024
 1 == 1.0  # => true
 "1" == 1  # => false  # == never fails; different types are unequal
+null == "x"  # => false  # so `r?.kind == "text"` is a whole guard: no null test in front of it
+null < "x"  # !> cannot compare  # but ordering null is an error
 "a" + 1  # !> type error
 "10" < 9  # !> type error
 1 < 2 < 3  # !> type error  # comparisons do not chain
@@ -175,6 +177,15 @@ items({a: 1})  # => [["a", 1]]
 let key = "dyn"
 {[key]: 1, plain: 2}  # => {dyn: 1, plain: 2}
 {key, n: 1}  # => {key: "dyn", n: 1}  # a name alone is the field of that name: key: key
+let counts = {}
+for w in ["a", "b", "a"] { counts.inc(w) }  # inc: add under a key that may be new (starts at 0)
+[counts, counts.inc("a", 10)]  # => [{a: 12, b: 1}, 12]  # one record, seen after the second inc
+let by_len = {}
+for w in ["ab", "c", "de"] { by_len.push_to(str(len(w)), w) }  # push_to: append under a key that may be new
+by_len  # => {"2": ["ab", "de"], "1": ["c"]}  # each item once: by_len.map_values(unique) when the loop is done
+try { counts["zzz"] += 1 } catch e { e.kind }  # => "key"  # += reads the old value first: inc() is for a new key
+let seen = from_items(["a", "b"].map(id => [id, true]))  # a set is a record; `in` on it is one fast lookup
+["a" in seen, "q" in seen]  # => [true, false]  # (`x in list` walks the list: slow inside a loop over thousands)
 ```
 
 ## Syntax
@@ -271,6 +282,10 @@ words                  bare text | "interpolated {x}" | 'raw' | {expr}; adjacent
 a | b | c              any failing stage fails the line (pipefail is always on)
 > f  >> f  2> f  &> f  2>&1  < f  <<< {value}      {null} or /dev/null discards; dirs are created
 NAME=value cmd         environment for one command;  env.NAME = "v" for the rest of the script
+program in a variable  let edge = 'C:\Program Files (x86)\App\app.exe'  then  $ {edge} --flag
+                       ({x} is one word, so spaces and parentheses in the path need nothing more)
+text in, JSON out      from_json($(tool --json <<< {query}))   <<< {value} is the program's stdin
+JSON among log lines   out.lines().map(l => from_json(l, null)).filter(x => x != null)
 line continuation      end the line with " \"
 must be quoted         ( ) ; | < > & $ ` { } ' "   (backslash is literal)
 at the start of a word # begins a comment, ~ expands to the home directory (quote to keep them)
@@ -293,7 +308,8 @@ read_lines("d/a.txt")  # => ["one", "two"]
 write_json("d/c.json", {a: [1, 2]})  # => "d/c.json"
 read_json("d/c.json").a[1]  # => 2
 ls("d")  # => ["d/a.txt", "d/c.json"]  # one level, usable paths, sorted
-walk(".")  # => ["d/a.txt", "d/c.json"]  # recursive, files only, hidden skipped; {dirs, hidden, depth}
+walk(".")  # => ["d/a.txt", "d/c.json"]  # recursive, files only, hidden skipped; {dirs, hidden, depth, skip}
+walk(".", {skip: ["*.json", "node_modules"]})  # => ["d/a.txt"]  # skip: names not listed and not entered
 glob("**/*.txt")  # => ["d/a.txt"]  # [] when nothing matches
 grep('t.o', "d")  # => [{file: "d/a.txt", line: 2, text: "two"}]
 edit("d/a.txt", "two", "2")  # => 1  # exact text; error if absent or ambiguous; {all: true}
@@ -306,6 +322,7 @@ rm("d")  # => true  # recursive; false if it was not there; refuses cwd, home an
 to_json({a: 1, b: [true, null]})  # => '{"a":1,"b":[true,null]}'  # to_json(v, 2) pretty-prints
 to_json("café", {ascii: true})  # => '"caf\u00e9"'  # as Python's json.dump writes it; also write_json(p, v, {ascii: true})
 from_json('{"a": {"b": [1, 2]}}').a.b[0]  # => 1
+[from_json("not json", null), from_json("[1]", null)]  # => [null, [1]]  # second argument = what bad JSON gives
 from_toml("[package]\nname = 'x'\ntags = [1, 2]").package  # => {name: "x", tags: [1, 2]}  # read_toml(path); no to_toml
 hash("abc", "sha1")  # => "a9993e364706816aba3e25717850c26c9cd0d89d"  # sha256 (default), sha1, md5
 from_csv("n,v\na,1\n")  # => [{n: "a", v: "1"}]  # fields are always str; blank lines are skipped
@@ -313,12 +330,22 @@ from_csv("id,id\n1,2\n")  # => [{id: "1", id_2: "2"}]  # a repeated column name 
 to_csv([{n: "a", v: 1, tags: ["x", "y"].join(";")}])  # => "n,v,tags\na,1,x;y\n"  # join lists yourself
 table([{name: "a", n: 1}, {name: "bb", n: 22}])  # => "name   n\n----  --\na      1\nbb    22"
 [human_size(1536), human_duration(75), date_utc("%Y-%m-%d %H:%M", 0)]  # => ["1.5 KB", "1m 15s", "1970-01-01 00:00"]
+date("%Y-%m-%d %H:%M", parse_date("2026-03-01T23:30:00Z"), "+07:00")  # => "2026-03-02 06:30"  # 3rd argument: "utc" or an offset
 [type(args), type(env), env.NOT_SET_ANYWHERE, type(now()), os() in ["windows", "linux", "macos"]]  # => ["list", "env", null, "float", true]
 ```
 
 ```text
 paths      always "/" in results, both separators accepted; native_path(p) for picky programs
+           a relative path starts at the current directory (cwd()), not at the script; for a file
+           next to the script: join_path(script_dir(), "data.json"). Only import() starts at the script
 temp       let t = tempdir(); defer rm(t)        tempfile(".json")
+zip        zip_names("a.zip") -> the files in it    read_zip("a.zip", "dir/x.xml") -> str    unzip("a.zip", dir)
+           -> the paths written. Reading only: there is no making of archives. (.docx .jar .epub are zips too)
+excel      read_xlsx("a.xlsx") -> {sheet name: rows}; a row is a list, as wide as the sheet; a cell is str,
+           int, float, bool or null (empty); dates come as "2026-03-01" or "2026-03-01 14:05:00"
+             let [head, ...rows] = values(read_xlsx(f))[0]       # first sheet, row 1 = column names
+             rows.map(r => from_items(zip(head, r)))             # the rows as records
+           No writing of .xlsx (to_csv() gives what Excel opens); an old .xls is not read
 hashes     hash_file(path) is sha256 of the whole file; {algo: "sha1" | "md5"}; {offset, length}
            hashes a part only (negative offset = from the end). Text files only otherwise:
            there is no reading of raw bytes
@@ -330,7 +357,8 @@ script     args  script_dir()  script_path()  exit(n)
 input      input("prompt: ") -> str | null at EOF    confirm("sure?") -> bool    read_stdin()
            (the prompt goes to stderr; for a prompt on stdout: printn("prompt: ") then input())
 output     print(a, b)  printn  eprint (stderr)  dbg(x) (stderr, returns x)  style(s, "red bold")
-time       now() epoch secs  clock() for elapsed  sleep(s)  date(fmt?, t?)  parse_date("2026-03-01")
+time       now() epoch secs  clock() for elapsed  sleep(s)  date(fmt?, t?, zone?)  parse_date("2026-03-01")
+           parse_date reads a text without Z or offset as LOCAL time: keep the Z of a UTC time
 http       fetch(url, {method, headers, query, json | form | body, timeout, check})
              -> {status, ok, headers, body, json}; status >= 400 = error kind "http" (e.status)
              unless {check: false}; connection trouble = kind "net".   download(url, path)
@@ -368,16 +396,16 @@ regex     re_test re_find re_groups re_find_all re_matches re_replace re_split r
 lists     push pop insert remove concat first last take skip slice reverse sort sort_by unique
           flatten zip enumerate chunk map filter reduce each find find_index any all flat_map
           group_by count_by partition contains index_of count
-records   keys values items from_items has get dig merge pick omit map_values
+records   keys values items from_items has get inc push_to dig merge pick omit map_values
 math      sum avg min max min_by max_by abs floor ceil round sqrt log random random_int
           shuffle choice
 files     read read_lines write write_lines append exists is_file is_dir ls walk glob
-          glob_match mkdir rm cp mv stat touch tempdir tempfile edit grep chmod
+          glob_match mkdir rm cp mv stat touch tempdir tempfile edit grep chmod zip_names read_zip unzip
 paths     basename dirname ext stem with_ext join_path abspath relpath native_path cwd cd home
 process   run spawn wait kill is_running pid which
 system    os arch cpu_count term_size exe_path script_path script_dir parse_args
 time      sleep now clock date date_utc parse_date
-data      to_json from_json read_json write_json from_toml read_toml from_csv to_csv
+data      to_json from_json read_json write_json from_toml read_toml read_xlsx from_csv to_csv
           base64_encode base64_decode sha256 hash hash_file url_encode url_decode uuid
 net       fetch download
 control   assert assert_eq exit help import timeout retry
@@ -404,7 +432,8 @@ Traps found since this balm was built: `balm issues` (`balm cheatsheet` ends wit
 - **`x => {}` returns null and `x => {x}` returns x** (blocks, also in a `match` arm). The
   records there are `x => ({})` and `x => ({x})`; `x => {x, n: 1}` needs no parentheses.
 - **Functions are not hoisted;** define helpers above the code that runs them.
-- **`??` reacts to null only,** not to `""`, `0`, `false` or `[]`.
+- **`??` reacts to null only,** not to `""`, `0`, `false` or `[]`, and not to an error: `xs[9] ?? 0`
+  still fails where the index is missing (`xs.get(9, 0)`, `xs?.[9] ?? 0`).
 - **No shell behind commands:** no `&&`, `||`, `$VAR`, aliases, shell built-ins. On Windows
   `echo`/`dir`/`type` are usually not programs. `$ cd dir` is an error on every system (also
   where a `cd` program exists: it could not change your script's directory): call `cd("dir")`.
@@ -418,11 +447,14 @@ Traps found since this balm was built: `balm issues` (`balm cheatsheet` ends wit
   positions: `re_matches(text, p)` gives `{text, start, end, groups}` for each match.
 - **`append()` in a loop of thousands is slow** (it opens the file each time): collect the
   lines and `write_lines()` once. `ls()` sorts as text, upper case first.
-- **A variable may have the name of a function:** after `let len = 3`, `len(xs)` still calls
-  the function. Only a variable that holds a function replaces it.
+- **A variable may have the name of a function** (a loop variable or parameter too: `for type, n
+  in counts` is fine): after `let len = 3`, `len(xs)` still calls the function. Only a variable that holds a function replaces it, also as a method: after
+  `let get = k => ...`, `rec.get(k, 0)` calls yours (the error names the line it is from).
+- **A format like `:,.2f` works in a string only:** `"{total:,.2f}"`; elsewhere `format(total, ",.2f")`.
 - **`mv` and `cp` replace a file that is in the way,** without a question. Lines printed end
   with LF on every system; Python and cmd write CRLF on Windows (`diff --strip-trailing-cr`).
-- **Python habits that differ.** `input("x: ")` writes its prompt to stderr. `write()` keeps
+- **Python habits that differ.** The regex functions take the text first, `re_find_all(text,
+  pattern)`: swapped, they find nothing and say nothing. `input("x: ")` writes its prompt to stderr. `write()` keeps
   `\n` as it is on Windows too (Python's text mode writes CRLF: `.replace("\n", "\r\n")`).
   `to_json` keeps characters outside ASCII (`{ascii: true}` for Python's `\u` escapes). Ints
   are 64-bit: beyond that is an `integer overflow` error. `int("0xff")` is 255. Record keys
@@ -450,9 +482,12 @@ sed -i 's/a/b/g' f       edit(f, "a", "b", {all: true})   or   write(f, re_repla
 grep -rn pat dir         grep('pat', "dir")  -> [{file, line, text}]
 find . -name '*.rs'      glob("**/*.rs")          find . -type f -> walk(".")
 jq .a.b f.json           read_json("f.json").a.b
+cmd <<< "$q" | jq .      from_json($(cmd <<< {q}))
+unzip -l / -p / -d       zip_names(f)   read_zip(f, name)   unzip(f, dir)
 curl -fsS url            fetch(url).body   or   .json
 sort | uniq -c           xs.count_by()            cut -d: -f2 -> s.split(":")[1]
 trap cleanup EXIT        defer cleanup()
+source lib.sh            let lib = import("lib.balm")   then lib.name(...); the path is relative to the script
 cd d && cmd; cd -        cd("d", () => { $ cmd })
 cmd &  /  wait           let p = spawn(["cmd"])  /  wait(p)
 set -euo pipefail        (always on)

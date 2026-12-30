@@ -60,7 +60,52 @@ fn env_opt(o: &super::Opts) -> Res<Vec<(String, Option<String>)>> {
     Ok(env)
 }
 
-fn fmt_time(ts: f64, fmt: &str, utc: bool) -> Result<String, String> {
+/// Where a time is shown: this machine's zone, UTC, or a fixed distance from UTC.
+#[derive(Clone, Copy)]
+enum Zone {
+    Local,
+    Utc,
+    Offset(chrono::FixedOffset),
+}
+
+/// `"utc"`, `"local"`, or an offset: `"+07:00"`, `"-0330"`, `"+7"`.
+fn parse_zone(text: &str) -> Result<Zone, String> {
+    let t = text.trim();
+    match t.to_ascii_lowercase().as_str() {
+        "utc" | "z" | "gmt" => return Ok(Zone::Utc),
+        "local" => return Ok(Zone::Local),
+        _ => {}
+    }
+    let offset = || -> Option<chrono::FixedOffset> {
+        let sign = match t.chars().next()? {
+            '+' => 1,
+            '-' => -1,
+            _ => return None,
+        };
+        let digits = &t[1..];
+        let (h, m) = match digits.split_once(':') {
+            Some((h, m)) => (h, m),
+            None if digits.len() > 2 => digits.split_at(digits.len() - 2),
+            None => (digits, "0"),
+        };
+        if h.is_empty() || !h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
+        if h > 14 || m > 59 {
+            return None;
+        }
+        chrono::FixedOffset::east_opt(sign * (h * 3600 + m * 60))
+    };
+    offset().map(Zone::Offset).ok_or_else(|| {
+        format!(
+            "the zone {} is not known: give \"utc\", \"local\" or a distance from UTC such as \"+07:00\" (zone names are not understood)",
+            crate::value::quote_str(text)
+        )
+    })
+}
+
+fn fmt_time(ts: f64, fmt: &str, zone: Zone) -> Result<String, String> {
     use std::fmt::Write as _;
     if !ts.is_finite() {
         return Err("the timestamp is not a finite number".to_string());
@@ -69,12 +114,19 @@ fn fmt_time(ts: f64, fmt: &str, utc: bool) -> Result<String, String> {
     let nanos = ((ts - ts.floor()) * 1e9) as u32;
     let mut out = String::new();
     let range = || "the timestamp is out of range".to_string();
-    let r = if utc {
-        let dt = Utc.timestamp_opt(secs, nanos).single().ok_or_else(range)?;
-        write!(out, "{}", dt.format(fmt))
-    } else {
-        let dt = Local.timestamp_opt(secs, nanos).single().ok_or_else(range)?;
-        write!(out, "{}", dt.format(fmt))
+    let r = match zone {
+        Zone::Utc => {
+            let dt = Utc.timestamp_opt(secs, nanos).single().ok_or_else(range)?;
+            write!(out, "{}", dt.format(fmt))
+        }
+        Zone::Local => {
+            let dt = Local.timestamp_opt(secs, nanos).single().ok_or_else(range)?;
+            write!(out, "{}", dt.format(fmt))
+        }
+        Zone::Offset(offset) => {
+            let dt = offset.timestamp_opt(secs, nanos).single().ok_or_else(range)?;
+            write!(out, "{}", dt.format(fmt))
+        }
     };
     r.map_err(|_| format!("invalid date format `{}` (uses strftime codes such as %Y-%m-%d %H:%M:%S)", fmt))?;
     Ok(out)
@@ -657,13 +709,17 @@ pub fn register(v: &mut Vec<Builtin>) {
             a.arity(0, 0)?;
             Ok(Value::Float(START.get_or_init(Instant::now).elapsed().as_secs_f64()))
         });
-    reg!(v, "time", "date", "date(format?, timestamp?) -> str",
-        "Format a time in the local time zone (default: now, as \"%Y-%m-%d %H:%M:%S\"). Uses strftime codes.\n  date()                    # \"2026-03-01 14:05:09\"\n  date(\"%Y%m%d-%H%M%S\")     # for file names\n  date(\"%H:%M\", stat(f).modified)",
+    reg!(v, "time", "date", "date(format?, timestamp?, zone?) -> str",
+        "Format a time in the local time zone (default: now, as \"%Y-%m-%d %H:%M:%S\"). Uses strftime codes.\nA third argument shows it in another time zone: \"utc\", or an offset from UTC written \"+07:00\",\n\"-03:30\" or \"+7\" (zone names such as Asia/Tokyo are not understood).\n  date()                    # \"2026-03-01 14:05:09\"\n  date(\"%Y%m%d-%H%M%S\")     # for file names\n  date(\"%H:%M\", stat(f).modified)\n  date(\"%Y-%m-%d %H:%M\", parse_date(\"2026-03-01T23:30:00Z\"), \"+07:00\")   # \"2026-03-02 06:30\"",
         |_it, a| {
-            a.arity(0, 2)?;
+            a.arity(0, 3)?;
             let fmt = a.opt_str(0)?.map(|s| s.to_string()).unwrap_or_else(|| "%Y-%m-%d %H:%M:%S".to_string());
             let ts = a.opt_num(1)?.unwrap_or_else(now_ts);
-            fmt_time(ts, &fmt, false).map(Value::str).map_err(|m| BalmError::new(format!("date(): {}", m)).into())
+            let zone = match a.opt_str(2)? {
+                Some(z) => parse_zone(&z).map_err(|m| Ctl::from(BalmError::new(format!("date(): {}", m))))?,
+                None => Zone::Local,
+            };
+            fmt_time(ts, &fmt, zone).map(Value::str).map_err(|m| BalmError::new(format!("date(): {}", m)).into())
         });
     reg!(v, "time", "date_utc", "date_utc(format?, timestamp?) -> str",
         "Like date(), but in UTC (default format is ISO 8601: \"%Y-%m-%dT%H:%M:%SZ\").",
@@ -671,10 +727,10 @@ pub fn register(v: &mut Vec<Builtin>) {
             a.arity(0, 2)?;
             let fmt = a.opt_str(0)?.map(|s| s.to_string()).unwrap_or_else(|| "%Y-%m-%dT%H:%M:%SZ".to_string());
             let ts = a.opt_num(1)?.unwrap_or_else(now_ts);
-            fmt_time(ts, &fmt, true).map(Value::str).map_err(|m| BalmError::new(format!("date_utc(): {}", m)).into())
+            fmt_time(ts, &fmt, Zone::Utc).map(Value::str).map_err(|m| BalmError::new(format!("date_utc(): {}", m)).into())
         });
     reg!(v, "time", "parse_date", "parse_date(text, format?) -> float",
-        "Parse a date/time into seconds since the epoch. Without a format, accepts ISO 8601 / RFC 3339 and\ncommon forms like \"2026-03-01\" or \"2026-03-01 14:05:09\" (local time unless an offset is given).\nWith a format the text must have exactly that form: parse_date(\"2026/03/01\", \"%Y/%m/%d\").\n  let age_days = (now() - parse_date(\"2026-01-01\")) / 86400",
+        "Parse a date/time into seconds since the epoch. Without a format, accepts ISO 8601 / RFC 3339 and\ncommon forms like \"2026-03-01\" or \"2026-03-01 14:05:09\" (local time unless an offset is given).\nSo a text cut out of a UTC time must keep its Z, or get it back: parse_date(text + \"Z\").\nWith a format the text must have exactly that form: parse_date(\"2026/03/01\", \"%Y/%m/%d\").\n  let age_days = (now() - parse_date(\"2026-01-01\")) / 86400",
         |_it, a| {
             a.arity(1, 2)?;
             let text = a.str(0)?;

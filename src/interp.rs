@@ -250,7 +250,14 @@ impl Interp {
             StmtKind::Assign { target, op, value } => {
                 let mut v = self.eval(value, scope)?;
                 if let Some(op) = op {
-                    let cur = self.eval(target, scope)?;
+                    let cur = self.eval(target, scope).map_err(|c| match c {
+                        // `counts[word] += 1` for a word that is not counted yet
+                        Ctl::Err(e) if e.kind == "key" && matches!(target.kind, ExprKind::Index(..)) => Ctl::Err(Box::new((*e).hint(
+                            "an assignment like `+=` reads the old value first, so the key must be there; \
+                             under a key that may be new: record.inc(key, n) adds a number, record.push_to(key, item) appends to a list",
+                        ))),
+                        other => other,
+                    })?;
                     v = binary(*op, &cur, &v).map_err(|e| Ctl::from(e.at(s.span)))?;
                 }
                 self.assign(target, v, scope).map_err(|c| at(c, target.span))?;
@@ -780,6 +787,11 @@ impl Interp {
                     _ => self.eval(callee, scope)?,
                 };
                 let argv = self.eval_elems(args, scope)?;
+                if let ExprKind::Ident(name) = &callee.kind {
+                    if let Some(error) = hides_builtin(name, &f, argv.len()) {
+                        return Err(error.span(e.span).into());
+                    }
+                }
                 self.call_value(&f, argv, e.span)
             }
             ExprKind::MethodCall { obj, name, args, safe } => {
@@ -814,6 +826,9 @@ impl Interp {
                 let mut argv = Vec::with_capacity(args.len() + 1);
                 argv.push(recv);
                 argv.extend(self.eval_elems(args, scope)?);
+                if let Some(error) = hides_builtin(name, &f, argv.len()) {
+                    return Err(error.span(e.span).into());
+                }
                 self.call_value(&f, argv, e.span)
             }
             ExprKind::Lambda(def) => Ok(Value::Func(Rc::new(Func { def: def.clone(), closure: scope.clone() }))),
@@ -1009,16 +1024,8 @@ impl Interp {
 
     fn call_func(&mut self, func: &Rc<Func>, args: Vec<Value>, span: Span) -> Res<Value> {
         let def = &func.def;
-        let required = def.params.iter().filter(|p| p.default.is_none()).count();
-        if args.len() < required || (def.rest.is_none() && args.len() > def.params.len()) {
-            let want = if required == def.params.len() && def.rest.is_none() {
-                format!("{}", required)
-            } else if def.rest.is_some() {
-                format!("at least {}", required)
-            } else {
-                format!("{} to {}", required, def.params.len())
-            };
-            return err(crate::error::arity_message(&def.signature(), &want, args.len()));
+        if let Some(message) = wrong_arity(def, args.len()) {
+            return err(message);
         }
         if self.depth >= MAX_DEPTH {
             return err_hint(
@@ -1655,6 +1662,35 @@ pub fn contains(container: &Value, item: &Value) -> Result<bool, BalmError> {
         ))
         .kind("type")),
     }
+}
+
+/// The message for a call with a number of arguments the function does not take, if that is so.
+fn wrong_arity(def: &crate::ast::FuncDef, given: usize) -> Option<String> {
+    let required = def.params.iter().filter(|p| p.default.is_none()).count();
+    if given >= required && (def.rest.is_some() || given <= def.params.len()) {
+        return None;
+    }
+    let want = if required == def.params.len() && def.rest.is_none() {
+        format!("{}", required)
+    } else if def.rest.is_some() {
+        format!("at least {}", required)
+    } else {
+        format!("{} to {}", required, def.params.len())
+    };
+    Some(crate::error::arity_message(&def.signature(), &want, given))
+}
+
+/// A call by a built-in's name that reached a function of the script instead, with a number of
+/// arguments that function does not take: most likely the built-in was meant (`m.get(k, 0)`
+/// after `let get = h => ...`). The error says which function answered, and where it is from.
+fn hides_builtin(name: &str, f: &Value, given: usize) -> Option<BalmError> {
+    let Value::Func(func) = f else { return None };
+    builtins::lookup(name)?;
+    let message = wrong_arity(&func.def, given)?;
+    let line = locate(func.def.body.span).map(|(_, line, _, _)| format!(", defined on line {}", line)).unwrap_or_default();
+    Some(BalmError::new(message).hint(format!(
+        "`{name}` is a function of this script{line}: it took the place of the built-in {name}() here. Give yours another name to use both."
+    )))
 }
 
 pub fn index_value(o: &Value, i: &Value) -> Result<Value, BalmError> {

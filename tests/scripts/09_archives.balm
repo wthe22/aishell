@@ -1,0 +1,71 @@
+# Zip archives and Excel workbooks (the files are written by tests/data/make.py).
+
+let data = join_path(script_dir(), "../data")
+let z = "{data}/sample.zip"
+
+# --- what is in an archive
+assert_eq(zip_names(z), ["hello.txt", "dir/notes.txt", "dir/sub/data.json", "big.txt"])
+assert_eq(read_zip(z, "hello.txt"), "hello\n")
+assert_eq(read_zip(z, "dir/notes.txt"), "café ü中\n")
+assert_eq(read_zip(z, 'dir\notes.txt'), "café ü中\n")
+assert_eq(from_json(read_zip(z, "dir/sub/data.json")), {a: [1, 2]})
+let big = read_zip(z, "big.txt").lines()
+assert_eq([len(big), big[0], big[-1]], [2000, "line 0", "line 1999"])
+
+let missing = try { read_zip(z, "dir/note.txt") } catch e { e }
+assert_eq([missing.kind, missing.msg], ["io", "read_zip(): '{z}' has no file 'dir/note.txt'"])
+assert("did you mean 'dir/notes.txt'" in missing.hint)
+assert_eq(try { read_zip(z, "empty/") } catch e { e.kind }, "io")
+let not_zip = try { zip_names(script_path()) } catch e { e }
+assert_eq(not_zip.kind, "io")
+assert(not_zip.msg.ends_with("it is not a zip archive (no end record found)"))
+assert_eq(try { zip_names("{data}/nowhere.zip") } catch e { e.msg }, "cannot read '{data}/nowhere.zip': no such file or directory")
+
+# --- unpacking
+let tmp = tempdir("balm-zip")
+defer rm(tmp)
+let written = unzip(z, "{tmp}/out")
+assert_eq(written.map(p => relpath(p, tmp)), ["out/hello.txt", "out/dir/notes.txt", "out/dir/sub/data.json", "out/big.txt"])
+assert_eq(walk("{tmp}/out", {dirs: true}).map(p => relpath(p, "{tmp}/out")), ["big.txt", "dir", "dir/notes.txt", "dir/sub", "dir/sub/data.json", "empty", "hello.txt"])
+assert_eq(read("{tmp}/out/dir/notes.txt"), "café ü中\n")
+assert_eq(hash_file("{tmp}/out/big.txt"), hash(read_zip(z, "big.txt")))
+# again: what is there is replaced; a trailing slash on the directory is fine
+write("{tmp}/out/hello.txt", "changed")
+assert_eq(unzip(z, "{tmp}/out/").len(), 4)
+assert_eq(read("{tmp}/out/hello.txt"), "hello\n")
+# a name that leads out of the directory: nothing is written at all
+let outside = try { unzip("{data}/outside.zip", "{tmp}/o/deep") } catch e { e.msg }
+assert("holds the name '../escaped.txt', which would be written outside" in outside)
+assert(!exists("{tmp}/o"))
+assert(!exists("{tmp}/escaped.txt"))
+assert_eq(zip_names("{data}/outside.zip"), ["ok.txt", "../escaped.txt"])
+
+# --- a workbook: a record of sheet name -> rows
+let book = read_xlsx("{data}/sample.xlsx")
+assert_eq(keys(book), ["Orders", "Notes & gaps"])
+assert_eq(book.Orders, [
+    ["id", "item", "qty", "price", "day"],
+    [1, "tea, green", 3, 12.5, "2026-03-01"],
+    [2, "café crème", 10, 1234.5, "2026-03-01 14:05:10"],
+    [3, "a < b & c", 13, null, true],
+])
+assert_eq(book.Orders.map(r => type(r[0])), ["str", "int", "int", "int"])
+# gaps: row i of the list is row i + 1 of the sheet, and every row is as wide as the widest
+assert_eq(book["Notes & gaps"], [
+    [null, null, null, null],
+    [null, "two\nlines", null, null],
+    [null, null, null, null],
+    ["typed here", null, "xy", "#DIV/0!"],
+])
+let [head, ...rows] = values(book)[0]
+assert_eq(rows.map(r => from_items(zip(head, r)))[1], {id: 2, item: "café crème", qty: 10, price: 1234.5, day: "2026-03-01 14:05:10"})
+# an .xlsx is a zip archive
+assert("xl/workbook.xml" in zip_names("{data}/sample.xlsx"))
+assert(read_zip("{data}/sample.xlsx", "xl/workbook.xml").starts_with("<?xml"))
+
+let not_book = try { read_xlsx(z) } catch e { e }
+assert_eq(not_book.kind, "io")
+assert("it is not an .xlsx workbook" in not_book.msg)
+assert("it is not a zip archive" in (try { read_xlsx(script_path()) } catch e { e.msg }))
+
+print("09_archives ok")

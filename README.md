@@ -12,7 +12,7 @@ gluing tools together), built so that the script you wrote is the script that ru
 - **Errors stop the script, loudly.** A failing command, a typo in a variable name, a missing file:
   each one stops execution with a message that says what, where, and usually how to fix it.
 - **Batteries included.** Files, paths, regex, HTTP, JSON, dates, hashing, argument parsing,
-  parallel processes, timeouts and retries are built in: about 190 functions, no imports.
+  parallel processes, timeouts and retries are built in: about 200 functions, no imports.
 - **One binary, same behavior everywhere.** Scripts do not depend on which `sed` is installed.
   Paths use `/` on every platform, Windows included.
 
@@ -168,7 +168,7 @@ platforms. An agent that has never seen Balm, or has forgotten it since the last
 relearn all of it from one command:
 
 ```sh
-balm cheatsheet             # about 400 lines; `balm cheatsheet <section>` for a part of it
+balm cheatsheet             # about 500 lines; `balm cheatsheet <section>` for a part of it
 ```
 
 and look up anything else with `balm help <function or word>`. The cheat sheet is compiled into

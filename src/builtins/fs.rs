@@ -69,6 +69,10 @@ pub fn read_text(path: &str, lossy: bool) -> Res<String> {
 }
 
 pub fn write_text(path: &str, text: &str, append: bool) -> Res<()> {
+    write_bytes(path, text.as_bytes(), append)
+}
+
+pub fn write_bytes(path: &str, text: &[u8], append: bool) -> Res<()> {
     if crate::dry::on() {
         crate::dry::skip(|| {
             let new = bytes(text.len() as u64);
@@ -79,7 +83,7 @@ pub fn write_text(path: &str, text: &str, append: bool) -> Res<()> {
             };
             format!("{} {} ({}{})", if append { "append to" } else { "write" }, crate::dry::path(path), new, now)
         });
-        vfs::wrote(path, text.as_bytes(), append);
+        vfs::wrote(path, text, append);
         return Ok(());
     }
     if let Some(parent) = Path::new(path).parent() {
@@ -90,10 +94,21 @@ pub fn write_text(path: &str, text: &str, append: bool) -> Res<()> {
     if append {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| io_err("write", path, e))?;
-        f.write_all(text.as_bytes()).map_err(|e| io_err("write", path, e))
+        f.write_all(text).map_err(|e| io_err("write", path, e))
     } else {
         std::fs::write(path, text).map_err(|e| io_err("write", path, e))
     }
+}
+
+/// The bytes of a zip archive and the list of what is in it.
+fn open_zip(path: &str) -> Res<(Vec<u8>, Vec<crate::zip::Entry>)> {
+    let data = vfs::read(path).map_err(|e| io_err("read", path, e))?;
+    let entries = crate::zip::entries(&data).map_err(|m| zip_err(path, m))?;
+    Ok((data, entries))
+}
+
+pub fn zip_err(path: &str, why: String) -> Ctl {
+    BalmError::new(format!("cannot read '{}': {}", path, why)).kind("io").into()
 }
 
 fn bytes(n: u64) -> String {
@@ -313,9 +328,13 @@ fn child(dir: &str, name: &str) -> String {
     }
 }
 
-pub fn walk_dir(dir: &str, dirs: bool, hidden: bool, depth_left: i64, out: &mut Vec<String>) -> Res<()> {
+/// `skip`: names (or wildcard patterns for a name) of entries that are left out, and not entered.
+pub fn walk_dir(dir: &str, dirs: bool, hidden: bool, skip: &[String], depth_left: i64, out: &mut Vec<String>) -> Res<()> {
     for name in list_dir(dir)? {
         if !hidden && name.starts_with('.') {
+            continue;
+        }
+        if skip.iter().any(|pattern| crate::glob::match_path(pattern, &name)) {
             continue;
         }
         let path = child(dir, &name);
@@ -327,7 +346,7 @@ pub fn walk_dir(dir: &str, dirs: bool, hidden: bool, depth_left: i64, out: &mut 
             // depth_left counts the levels still to list, this one included; negative = no limit
             if depth_left != 1 {
                 // unreadable subdirectories are skipped rather than failing the whole walk
-                let _ = walk_dir(&path, dirs, hidden, depth_left - 1, out);
+                let _ = walk_dir(&path, dirs, hidden, skip, depth_left - 1, out);
             }
         } else {
             out.push(path);
@@ -575,18 +594,85 @@ pub fn register(v: &mut Vec<Builtin>) {
             Ok(Value::strs(list_dir(&dir)?.iter().map(|n| child(&dir, n))))
         });
     reg!(v, "files", "walk", "walk(dir?, options?) -> list",
-        "All files under a directory, recursively, as sorted paths. Hidden entries (starting with `.`) are skipped.\nOptions: {dirs: true} also lists directories, {hidden: true} includes hidden entries (for the Windows \"hidden\"\nattribute, which this does not look at, test stat(path).hidden),\n{depth: n} limits how deep it goes (1 = only the directory's own entries). Links to directories are listed, not followed.\n  walk(\"src\").filter(f => f.ends_with(\".rs\"))",
+        "All files under a directory, recursively, as sorted paths. Hidden entries (starting with `.`) are skipped.\nOptions: {dirs: true} also lists directories, {hidden: true} includes hidden entries (for the Windows \"hidden\"\nattribute, which this does not look at, test stat(path).hidden),\n{depth: n} limits how deep it goes (1 = only the directory's own entries),\n{skip: [\"node_modules\", \"venv\", \"*.pyc\"]} leaves out entries with these names (wildcards allowed) and never\nenters such a directory. Links to directories are listed, not followed.\n  walk(\"src\").filter(f => f.ends_with(\".rs\"))\n  walk(\".\", {skip: [\"node_modules\", \"target\"]})",
         |_it, a| {
             a.arity(0, 2)?;
             let dir = a.opt_str(0)?.map(|s| s.to_string()).unwrap_or_else(|| ".".to_string());
-            let o = a.opts(1, &["dirs", "hidden", "depth"])?;
+            let o = a.opts(1, &["dirs", "hidden", "depth", "skip"])?;
             let mut out = Vec::new();
             let depth = o.int("depth")?.unwrap_or(-1);
             if depth == 0 || depth < -1 {
                 return a.fail("the depth option must be 1 or more (1 = only the directory's own entries)");
             }
-            walk_dir(&dir, o.bool("dirs", false)?, o.bool("hidden", false)?, depth, &mut out)?;
+            let skip: Vec<String> = match o.get("skip") {
+                None => vec![],
+                Some(Value::Str(name)) => vec![name.to_string()],
+                Some(Value::List(names)) if names.borrow().iter().all(|n| matches!(n, Value::Str(_))) => names.borrow().iter().map(|n| n.display()).collect(),
+                Some(_) => return a.fail("the skip option must be a name or a list of names, e.g. {skip: [\"node_modules\"]}"),
+            };
+            walk_dir(&dir, o.bool("dirs", false)?, o.bool("hidden", false)?, &skip, depth, &mut out)?;
             Ok(Value::strs(out))
+        });
+    reg!(v, "files", "zip_names", "zip_names(path) -> list",
+        "The names of the files in a zip archive, in the order the archive lists them (folders are not listed).\nAn .xlsx, .docx, .jar or .epub file is a zip archive too.\n  zip_names(\"report.docx\").filter(n => n.ends_with(\".xml\"))",
+        |_it, a| {
+            a.arity(1, 1)?;
+            let (_, entries) = open_zip(&a.str(0)?)?;
+            Ok(Value::strs(entries.iter().filter(|e| !e.is_dir).map(|e| e.name.clone())))
+        });
+    reg!(v, "files", "read_zip", "read_zip(path, name, options?) -> str",
+        "Read one file of a zip archive as text, without unpacking the archive (see read() for the encodings\nand {lossy: true}). zip_names(path) lists what is in it; unzip() is for files that are not text.\n  read_zip(\"book.epub\", \"META-INF/container.xml\")\n  for n in zip_names(f).filter(n => n.ends_with(\".xml\")) { print(n, len(read_zip(f, n))) }",
+        |_it, a| {
+            a.arity(2, 3)?;
+            let (path, name) = (a.str(0)?, a.str(1)?);
+            let o = a.opts(2, &["lossy"])?;
+            let (data, entries) = open_zip(&path)?;
+            // names in an archive are written with `/` on every system
+            let wanted = name.replace('\\', "/");
+            let Some(entry) = entries.iter().find(|e| !e.is_dir && e.name == wanted.trim_start_matches("./")) else {
+                let mut e = BalmError::new(format!("read_zip(): '{}' has no file '{}'", path, name)).kind("io");
+                e = match crate::error::closest(&wanted, entries.iter().filter(|e| !e.is_dir).map(|e| e.name.as_str())) {
+                    Some(s) => e.hint(format!("did you mean '{}'? (zip_names(path) lists the files)", s)),
+                    None => e.hint("zip_names(path) lists the files of the archive"),
+                };
+                return Err(e.into());
+            };
+            let bytes = crate::zip::extract(&data, entry).map_err(|m| zip_err(&path, m))?;
+            Ok(Value::str(decode_text(bytes, &format!("{}: {}", path, name), o.bool("lossy", false)?)?))
+        });
+    reg!(v, "files", "unzip", "unzip(path, directory) -> list",
+        "Unpack a zip archive into a directory (created if needed) and return the paths of the files written.\nA file that is already there is replaced. An archive with a name that would land outside the\ndirectory (`../x`) is refused before anything is written.\n  let t = tempdir()\n  defer rm(t)\n  for f in unzip(\"photos.zip\", t) { print(f, stat(f).size) }",
+        |_it, a| {
+            a.arity(2, 2)?;
+            let (path, dir) = (a.str(0)?, a.str(1)?);
+            let (data, entries) = open_zip(&path)?;
+            let mut targets = Vec::new();
+            for entry in &entries {
+                match crate::zip::safe_name(&entry.name) {
+                    Some(name) => targets.push(child(dir.trim_end_matches(['/', '\\']), &name)),
+                    None => {
+                        return a.fail(format!("'{}' holds the name '{}', which would be written outside '{}': nothing was unpacked", path, entry.name, dir));
+                    }
+                }
+            }
+            let mut written = Vec::new();
+            for (entry, target) in entries.iter().zip(targets) {
+                if entry.is_dir {
+                    if crate::dry::on() {
+                        if !vfs::is_dir(&target) {
+                            crate::dry::skip(|| format!("create directory {}", crate::dry::path(&target)));
+                            vfs::made_dir(&target);
+                        }
+                    } else {
+                        std::fs::create_dir_all(&target).map_err(|e| io_err("create directory", &target, e))?;
+                    }
+                    continue;
+                }
+                let bytes = crate::zip::extract(&data, entry).map_err(|m| zip_err(&path, m))?;
+                write_bytes(&target, &bytes, false)?;
+                written.push(target);
+            }
+            Ok(Value::strs(written))
         });
     reg!(v, "files", "glob", "glob(pattern) -> list",
         "Paths matching a wildcard pattern, sorted. `*` matches within a name, `**` matches any depth of directories,\n`?` one character, `[a-z]` a character class. Hidden entries only match patterns that spell out the dot.\nOn Windows upper and lower case match each other (`*.txt` finds `A.TXT`), as file names do there.\nReturns an empty list when nothing matches.\n  glob(\"src/**/*.rs\")\n  glob(\"logs/2026-??-*.log\")",
@@ -835,7 +921,7 @@ pub fn register(v: &mut Vec<Builtin>) {
             let mut files = Vec::new();
             for r in roots {
                 if vfs::is_dir(&r) {
-                    walk_dir(&r, false, false, -1, &mut files)?;
+                    walk_dir(&r, false, false, &[], -1, &mut files)?;
                 } else if vfs::exists(&r) {
                     files.push(slash(&r));
                 } else {

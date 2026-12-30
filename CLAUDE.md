@@ -7,7 +7,7 @@ This file is the map for working **on** Balm; to **use** Balm, read the next sec
 ## Using Balm (relearn it in one command)
 
 ```sh
-target/release/balm.exe cheatsheet            # whole language, ~400 lines, every claim test-verified
+target/release/balm.exe cheatsheet            # whole language, ~500 lines, every claim test-verified
 target/release/balm.exe help for              # constructs (for, try, $?) and functions (split) alike
 target/release/balm.exe cheatsheet gotchas    # one section: run rules values strings collections
                                               #   syntax commands files-and-data errors builtins gotchas bash-to-balm
@@ -63,8 +63,9 @@ node web/serve.mjs                        # the playground at http://localhost:8
 | `src/interp.rs`         | tree-walking evaluator: scopes, calls, patterns, operators, commands    |
 | `src/exec.rs`           | spawning programs: pipelines, redirects, PATH/PATHEXT lookup, timeouts  |
 | `src/json.rs`, `src/toml.rs` | the JSON reader and writer, and the TOML reader (checked against Python's `tomllib` on a few hundred crate manifests when it was written) |
+| `src/zip.rs`, `src/xlsx.rs` | reading only: the entries of a zip archive (unpacked with `miniz_oxide`), and on top of that the cells of an Excel workbook, with the few lines of XML reading it needs (checked against a workbook Excel itself wrote when it was written) |
 | `src/value.rs`, `src/fmt.rs` | values, repr/pretty-printing, comparison; `{x:spec}` formatting    |
-| `src/builtins/*.rs`     | the ~190 built-in functions, registered with `reg!(v, category, name, signature, doc, fn)` |
+| `src/builtins/*.rs`     | the ~200 built-in functions, registered with `reg!(v, category, name, signature, doc, fn)` |
 | `src/help.rs`           | `balm help`, `cheatsheet`, `tutorial` (embeds `docs/cheatsheet.md` and `docs/tutorial.md`); `Doc::render` styles a text for a terminal |
 | `src/term.rs`           | terminal size, syntax highlighting, Markdown for a terminal, where a screenful ends |
 | `src/shell.rs`          | what a session does with one entry: line sugar, the help words, echoing values (`Shell::enter`); shared by the terminal and the playground |
@@ -81,6 +82,7 @@ node web/serve.mjs                        # the playground at http://localhost:8
 | `tests/scripts/*.balm`  | assertion suites; each must exit 0                                      |
 | `tests/errors/*.balm`   | must fail; `# expect: text` lines must appear in stderr, `# exit: N`    |
 | `tests/helpers/*.balm`  | tiny programs the command tests run (`emit`, `argv`, `cat`, `env`)      |
+| `tests/data/`           | the archives and the workbook the tests read, and `make.py`, which writes them (Balm cannot write a zip) |
 | `docs/`                 | tutorial, language, commands, bash-to-balm, cookbook, cheatsheet; `builtins.md` is generated |
 | `examples/*.balm`       | complete scripts                                                        |
 | `editors/`              | syntax highlighting: tree-sitter grammar and the Zed extension (`editors/README.md`) |

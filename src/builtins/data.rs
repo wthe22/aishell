@@ -371,11 +371,15 @@ pub fn register(v: &mut Vec<Builtin>) {
             let style = json_style(a, 1, None)?;
             crate::json::to_string_as(a.get(0), style).map(Value::str).map_err(|m| json_err(a, m))
         });
-    reg!(v, "data", "from_json", "from_json(text) -> value",
-        "Parse JSON text into Balm values: objects become records, arrays become lists.\n  let pkg = from_json(read(\"package.json\"))\n  $(gh api repos/owner/name).from_json().stargazers_count",
+    reg!(v, "data", "from_json", "from_json(text, fallback?) -> value",
+        "Parse JSON text into Balm values: objects become records, arrays become lists.\nWith a second argument, text that is not JSON gives that value instead of an error (as int(\"x\", 0) does):\nthe way to pick the JSON lines out of a program's mixed output.\n  let pkg = from_json(read(\"package.json\"))\n  $(gh api repos/owner/name).from_json().stargazers_count\n  out.lines().map(l => from_json(l, null)).filter(x => x != null)",
         |_it, a| {
-            a.arity(1, 1)?;
-            crate::json::parse(&a.str(0)?).map_err(|m| json_err(a, m))
+            a.arity(1, 2)?;
+            match crate::json::parse(&a.str(0)?) {
+                Ok(value) => Ok(value),
+                Err(_) if a.len() == 2 => Ok(a.get(1).clone()),
+                Err(m) => Err(json_err(a, m)),
+            }
         });
     reg!(v, "data", "read_json", "read_json(path) -> value",
         "Read and parse a JSON file.\n  let cfg = read_json(\"config.json\")",
@@ -409,6 +413,14 @@ pub fn register(v: &mut Vec<Builtin>) {
             let path = a.str(0)?;
             let text = super::fs::read_text(&path, false)?;
             crate::toml::parse(&text).map_err(|m| BalmError::new(format!("{}(): {}: {}", a.name, path, m)).kind("toml").into())
+        });
+    reg!(v, "data", "read_xlsx", "read_xlsx(path) -> record",
+        "Read the cells of an Excel workbook (.xlsx): a record of sheet name -> rows, in the order of the tabs.\nEach row is a list, and row i is row i + 1 of the sheet; every row of a sheet has the same length.\nA cell is what the sheet shows: text is a str, a number an int or float, a date \"2026-03-01\"\n(with a time: \"2026-03-01 14:05:00\"), an empty cell null. A formula gives its last calculated value.\nThere is no writing of .xlsx: write a CSV (to_csv), which Excel opens.\n  let book = read_xlsx(\"orders.xlsx\")\n  keys(book)                                      # the sheet names\n  let [head, ...rows] = values(book)[0]           # the first sheet\n  rows.map(r => from_items(zip(head, r)))         # as records, when row 1 holds the column names",
+        |_it, a| {
+            a.arity(1, 1)?;
+            let path = a.str(0)?;
+            let data = crate::vfs::read(&path).map_err(|e| io_err("read", &path, e))?;
+            crate::xlsx::read(&data).map(Value::record).map_err(|m| super::fs::zip_err(&path, m))
         });
     reg!(v, "data", "from_csv", "from_csv(text, options?) -> list",
         "Parse CSV text. By default the first row is the header and each following row becomes a record of strings.\nOptions: {header: false} returns a list of lists instead; {sep: \"\\t\"} sets the separator.\nBlank lines are skipped. A column name that comes again gets a number (id, id_2, id_3), and a column\nwithout a name is called col<N>, so no column is lost.\n  for row in from_csv(read(\"users.csv\")) { print(row.email) }",
